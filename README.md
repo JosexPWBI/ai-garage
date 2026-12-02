@@ -14,7 +14,13 @@ Set these on the API service (`server.js`, Render service `ai-garage-api`). Do n
 | `OPENAI_API_KEY` | Yes | Existing key for the Responses API. |
 | `PORT` | No | Render sets this. Local default is `3001`. |
 
-`POST /api/garage-advice` requires `Authorization: Bearer <supabase access token>`. Each signed-in user can request advice 10 times per 10 minutes. That counter lives in memory on each API process and resets when the process restarts.
+`POST /api/garage-advice` accepts a signed-in `Authorization: Bearer <supabase access token>`. Each signed-in user can request advice 10 times per 10 minutes. A visitor with no session can request advice 5 times per API process, tracked by IP, and then has to sign in. The browser also counts those 5 visits. Both counters live in memory or local storage and reset when the process restarts or site data is cleared. On Render the API trusts one proxy hop so the guest IP is the visitor, not the load balancer.
+
+Build notes from the form are sent with the advice request, capped at 2,000 characters, and treated as context about the car.
+
+## Saved advisor text
+
+`supabase/migrations/20261202172159_builds_ai_advice.sql` adds nullable `ai_advice` text to `public."Builds"`. Run that file in the Supabase SQL editor for the project in `VITE_SUPABASE_URL`. It is safe to run more than once. On the AI Garage 2 project the column is already present, so the statement changes nothing there. Until it has been run on a project that does not have the column, saving a build still works and simply does not store the advisor text. No new Render environment variables are required for this change.
 
 ## Frontend environment variables
 
@@ -25,7 +31,7 @@ These are already used by the Vite app. No new frontend variables are required.
 | `VITE_SUPABASE_URL` | Supabase project URL. |
 | `VITE_SUPABASE_ANON_KEY` | Supabase anon key. |
 
-Saved builds are written to `Builds.upgrade_photo_paths` (a text array). Upgrade photos stay in recommendation order.
+Saved builds are written to `Builds.upgrade_photo_paths` (a text array) and `Builds.ai_advice`. Upgrade photos stay in recommendation order.
 
 ## Scripts
 

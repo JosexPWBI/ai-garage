@@ -6,6 +6,17 @@ import MyGarage from './MyGarage'
 import MemberProfile from './MemberProfile'
 import BuildProgress from './BuildProgress'
 import { toUpgradePhotoPaths } from './upgradePhotoPaths'
+import { findVehicleProfile } from './vehicleProfile'
+import { parseAdvisorAdvice } from './parseAdvisorAdvice'
+import {
+  adviceForInsert,
+  isMissingAdviceColumn,
+} from './buildAdvice'
+import {
+  countGuestUse,
+  guestLimitMessage,
+  guestUsesLeft,
+} from './guestAdviceLimit'
 
 // Capture only recovery state before the auth client consumes the URL fragment.
 const recoveryParams = new URLSearchParams(window.location.hash.slice(1))
@@ -197,15 +208,31 @@ function App() {
       upgrade_photo_paths: toUpgradePhotoPaths(upgradePhotos),
       is_public: false,
     }
+    const savedAdvice = adviceForInsert(aiAdvice)
 
-    const {
+    let {
       data: savedBuild,
       error: saveError,
     } = await supabase
       .from('Builds')
-      .insert(buildData)
+      .insert(
+        savedAdvice
+          ? { ...buildData, ai_advice: savedAdvice }
+          : buildData
+      )
       .select()
       .single()
+
+    if (saveError && savedAdvice && isMissingAdviceColumn(saveError)) {
+      ;({
+        data: savedBuild,
+        error: saveError,
+      } = await supabase
+        .from('Builds')
+        .insert(buildData)
+        .select()
+        .single())
+    }
 
     if (saveError) {
       console.error('Could not save build to Supabase:', saveError)
@@ -227,6 +254,7 @@ function App() {
       budget: savedBuild.budget,
       notes: savedBuild.notes || '',
       recommendations: savedBuild.recommendations || [],
+      aiAdvice: savedBuild.ai_advice || savedAdvice,
       isPublic: savedBuild.is_public || false,
       isLiked: false,
       likeCount: 0,
@@ -314,7 +342,10 @@ function App() {
 
   function getRecommendations() {
     const vehicleKey = `${make} ${model}`.trim().toLowerCase()
-    const vehicleProfile = vehicleData[vehicleKey]
+    const vehicleProfile = findVehicleProfile(vehicleData, {
+      make,
+      model,
+    })
     const vehicleYear = Number(year)
 
     const yearMatches =
@@ -499,14 +530,19 @@ function App() {
   }
 
   function requestGarageAdvice(payload, accessToken) {
+    const headers = {
+      'Content-Type': 'application/json',
+    }
+
+    if (accessToken) {
+      headers.Authorization = `Bearer ${accessToken}`
+    }
+
     return fetch(
       'https://ai-garage-api.onrender.com/api/garage-advice',
       {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
+        headers,
         body: JSON.stringify(payload),
       }
     )
@@ -543,14 +579,13 @@ function App() {
         ? Number(horsepowerGoal)
         : null,
       budget: Number(budget),
+      notes: notes.trim().slice(0, 2000),
     }
 
     let accessToken = await readAccessToken()
 
-    if (!accessToken) {
-      setError(
-        'Please log in before asking the AI Garage advisor.'
-      )
+    if (!accessToken && guestUsesLeft(localStorage) <= 0) {
+      setError(guestLimitMessage())
       return
     }
 
@@ -577,7 +612,9 @@ function App() {
 
       if (response.status === 401) {
         throw new Error(
-          'Please log in before asking the AI Garage advisor.'
+          accessToken
+            ? 'Please log in before asking the AI Garage advisor.'
+            : guestLimitMessage()
         )
       }
 
@@ -594,6 +631,9 @@ function App() {
       const data = await response.json()
 
       setAiAdvice(data.advice)
+      if (!accessToken) {
+        countGuestUse(localStorage)
+      }
       setShowBuild(true)
     } catch (err) {
       console.error(err)
@@ -601,10 +641,13 @@ function App() {
         'Please log in before asking the AI Garage advisor.'
       const rateLimitMessage =
         'Too many advice requests. Please wait a few minutes and try again.'
+      const guestMessage = guestLimitMessage()
       const message = err instanceof Error ? err.message : ''
 
       setError(
-        message === signInMessage || message === rateLimitMessage
+        message === signInMessage ||
+          message === rateLimitMessage ||
+          message === guestMessage
           ? message
           : 'Could not connect to the AI Garage advisor.'
       )
@@ -993,100 +1036,12 @@ function App() {
 
                   <div className="ai-advice-text">
                     {(() => {
-                      const lines = aiAdvice
-                        .split('\n')
-                        .map((line) =>
-                          line
-                            .replace(/[#*|]/g, '')
-                            .trim()
-                        )
-                        .filter(
-                          (line) =>
-                            line &&
-                            !/^-+$/.test(line)
-                        )
-
-                      const summaryIndex =
-                        lines.findIndex((line) =>
-                          /^Advisor Summary$/i.test(
-                            line
-                          )
-                        )
-
-                      const upgradesIndex =
-                        lines.findIndex((line) =>
-                          /^Recommended Upgrades$/i.test(
-                            line
-                          )
-                        )
-
-                      const warningIndex =
-                        lines.findIndex((line) =>
-                          /^(Modification to Wait On|Modification to Delay|Wait Until Later|Warning)$/i.test(
-                            line
-                          )
-                        )
-
-                      const summaryStart =
-                        summaryIndex >= 0
-                          ? summaryIndex + 1
-                          : 0
-
-                      const summaryEnd =
-                        upgradesIndex >= 0
-                          ? upgradesIndex
-                          : warningIndex >= 0
-                          ? warningIndex
-                          : lines.length
-
-                      const summaryLines =
-                        lines.slice(
-                          summaryStart,
-                          summaryEnd
-                        )
-
-                      const upgradesEnd =
-                        warningIndex >= 0
-                          ? warningIndex
-                          : lines.length
-
-                      const upgradeLines =
-                        upgradesIndex >= 0
-                          ? lines.slice(
-                              upgradesIndex + 1,
-                              upgradesEnd
-                            )
-                          : []
-
-                      const upgradeCards = []
-
-                      upgradeLines.forEach(
-                        (line) => {
-                          if (
-                            /^\d+\./.test(line)
-                          ) {
-                            upgradeCards.push({
-                              title: line,
-                              details: [],
-                            })
-                          } else if (
-                            upgradeCards.length >
-                            0
-                          ) {
-                            upgradeCards[
-                              upgradeCards.length -
-                                1
-                            ].details.push(line)
-                          }
-                        }
-                      )
-
-                      const warningLines =
-                        warningIndex >= 0
-                          ? lines.slice(
-                              warningIndex + 1
-                            )
-                          : []
+                      const {
+                        summaryLines,
+                        upgradeCards,
+                        horsepowerLines,
+                        warningLines,
+                      } = parseAdvisorAdvice(aiAdvice)
 
                       return (
                         <>
@@ -1215,6 +1170,26 @@ function App() {
                                   )
                                 )}
                               </div>
+                            </div>
+                          )}
+
+                          {horsepowerLines.length >
+                            0 && (
+                            <div className="advisor-summary-card">
+                              <span className="advice-label">
+                                Horsepower Assessment
+                              </span>
+
+                              {horsepowerLines.map(
+                                (line, index) => (
+                                  <p key={index}>
+                                    {line.replace(
+                                      /^-\s*/,
+                                      ''
+                                    )}
+                                  </p>
+                                )
+                              )}
                             </div>
                           )}
 
