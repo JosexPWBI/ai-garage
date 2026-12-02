@@ -5,6 +5,7 @@ import { supabase } from './supabaseClient'
 import MyGarage from './MyGarage'
 import MemberProfile from './MemberProfile'
 import BuildProgress from './BuildProgress'
+import { toUpgradePhotoPaths } from './upgradePhotoPaths'
 
 // Capture only recovery state before the auth client consumes the URL fragment.
 const recoveryParams = new URLSearchParams(window.location.hash.slice(1))
@@ -193,7 +194,7 @@ function App() {
       budget: buildBudget,
       notes: notes.trim(),
       recommendations: recommendationsWithBudget,
-      upgrade_photos: upgradePhotos,
+      upgrade_photo_paths: toUpgradePhotoPaths(upgradePhotos),
       is_public: false,
     }
 
@@ -483,6 +484,34 @@ function App() {
     return []
   }
 
+  async function readAccessToken() {
+    const { data, error: sessionError } =
+      await supabase.auth.getSession()
+
+    if (sessionError) {
+      console.error(
+        'Could not read the signed-in session:',
+        sessionError
+      )
+    }
+
+    return data.session?.access_token || ''
+  }
+
+  function requestGarageAdvice(payload, accessToken) {
+    return fetch(
+      'https://ai-garage-api.onrender.com/api/garage-advice',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify(payload),
+      }
+    )
+  }
+
   async function handleBuild() {
     setError('')
     setShowBuild(false)
@@ -505,28 +534,58 @@ function App() {
       return
     }
 
+    const payload = {
+      year,
+      make,
+      model,
+      goal,
+      horsepowerGoal: horsepowerGoal
+        ? Number(horsepowerGoal)
+        : null,
+      budget: Number(budget),
+    }
+
+    let accessToken = await readAccessToken()
+
+    if (!accessToken) {
+      setError(
+        'Please log in before asking the AI Garage advisor.'
+      )
+      return
+    }
+
     setLoading(true)
 
     try {
-      const response = await fetch(
-        'https://ai-garage-api.onrender.com/api/garage-advice',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            year,
-            make,
-            model,
-            goal,
-            horsepowerGoal: horsepowerGoal
-              ? Number(horsepowerGoal)
-              : null,
-            budget: Number(budget),
-          }),
-        }
+      let response = await requestGarageAdvice(
+        payload,
+        accessToken
       )
+
+      if (response.status === 401) {
+        const { data, error: refreshError } =
+          await supabase.auth.refreshSession()
+
+        if (!refreshError && data.session?.access_token) {
+          accessToken = data.session.access_token
+          response = await requestGarageAdvice(
+            payload,
+            accessToken
+          )
+        }
+      }
+
+      if (response.status === 401) {
+        throw new Error(
+          'Please log in before asking the AI Garage advisor.'
+        )
+      }
+
+      if (response.status === 429) {
+        throw new Error(
+          'Too many advice requests. Please wait a few minutes and try again.'
+        )
+      }
 
       if (!response.ok) {
         throw new Error('AI Garage request failed.')
@@ -535,14 +594,22 @@ function App() {
       const data = await response.json()
 
       setAiAdvice(data.advice)
-      setLoading(false)
       setShowBuild(true)
     } catch (err) {
       console.error(err)
-      setLoading(false)
+      const signInMessage =
+        'Please log in before asking the AI Garage advisor.'
+      const rateLimitMessage =
+        'Too many advice requests. Please wait a few minutes and try again.'
+      const message = err instanceof Error ? err.message : ''
+
       setError(
-        'Could not connect to the AI Garage advisor.'
+        message === signInMessage || message === rateLimitMessage
+          ? message
+          : 'Could not connect to the AI Garage advisor.'
       )
+    } finally {
+      setLoading(false)
     }
   }
 
