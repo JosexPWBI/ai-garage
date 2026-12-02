@@ -1,46 +1,175 @@
-/* global process */
 import express from 'express'
 import cors from 'cors'
 import dotenv from 'dotenv'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { createClient } from '@supabase/supabase-js'
 import OpenAI from 'openai'
 
-dotenv.config()
+dotenv.config({ quiet: true })
 
-const app = express()
-const port = process.env.PORT || 3001
+export const ADVICE_MODEL = 'gpt-5.6-luna'
+const ADVICE_RATE_LIMIT = 10
+const ADVICE_RATE_WINDOW_MS = 10 * 60 * 1000
+const USER_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
-app.use(cors())
-app.use(express.json())
+export class AuthNotConfiguredError extends Error {
+  constructor() {
+    super('Supabase auth is not configured.')
+    this.name = 'AuthNotConfiguredError'
+  }
+}
 
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY,
-})
+let authClient = null
+let openaiClient = null
 
-app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok' })
-})
+export function parseCorsOrigins(value) {
+  if (typeof value !== 'string') {
+    return []
+  }
 
-app.post('/api/garage-advice', async (req, res) => {
-  try {
-    const {
-      year,
-      make,
-      model,
-      goal,
-      budget,
-      horsepowerGoal,
-    } = req.body
+  return value
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/$/, ''))
+    .filter(Boolean)
+}
 
-    if (!year || !make || !model || !goal || !budget) {
-      return res.status(400).json({
-        error: 'Missing required vehicle or build information.',
-      })
+export function createRateLimiter({
+  limit,
+  windowMs,
+  now = () => Date.now(),
+}) {
+  const buckets = new Map()
+
+  return function consume(key) {
+    const timestamp = now()
+
+    if (buckets.size > 10000) {
+      for (const [id, bucket] of buckets) {
+        if (timestamp - bucket.start >= windowMs) {
+          buckets.delete(id)
+        }
+      }
     }
 
-    const response = await openai.responses.create({
-      model: 'gpt-5.6-luna',
+    let bucket = buckets.get(key)
+    if (!bucket || timestamp - bucket.start >= windowMs) {
+      bucket = { start: timestamp, count: 0 }
+      buckets.set(key, bucket)
+    }
 
-      input: `
+    if (bucket.count >= limit) {
+      const retryAfterSeconds = Math.max(
+        1,
+        Math.ceil((bucket.start + windowMs - timestamp) / 1000)
+      )
+      return { allowed: false, retryAfterSeconds }
+    }
+
+    bucket.count += 1
+    return { allowed: true, retryAfterSeconds: 0 }
+  }
+}
+
+function getAuthClient() {
+  const supabaseUrl = process.env.SUPABASE_URL
+  const supabaseKey = process.env.SUPABASE_ANON_KEY
+
+  if (!supabaseUrl || !supabaseKey) {
+    throw new AuthNotConfiguredError()
+  }
+
+  if (!authClient) {
+    authClient = createClient(supabaseUrl, supabaseKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
+    })
+  }
+
+  return { client: authClient, supabaseUrl }
+}
+
+export function userIdFromClaims(claims, supabaseUrl) {
+  if (!claims || typeof claims !== 'object') {
+    return null
+  }
+
+  const expectedIssuer = `${String(supabaseUrl || '').replace(/\/$/, '')}/auth/v1`
+
+  // Signature checks happen in getClaims. These checks reject the anon key,
+  // the service-role key, and tokens issued for a different project.
+  if (claims.iss !== expectedIssuer || claims.role !== 'authenticated') {
+    return null
+  }
+
+  if (typeof claims.sub !== 'string' || !USER_ID_PATTERN.test(claims.sub)) {
+    return null
+  }
+
+  return claims.sub
+}
+
+export async function verifySupabaseAccessToken(token) {
+  if (typeof token !== 'string' || token.length < 20 || token.length > 8192) {
+    return null
+  }
+
+  const { client, supabaseUrl } = getAuthClient()
+  const { data, error } = await client.auth.getClaims(token)
+
+  if (error || !data?.claims) {
+    return null
+  }
+
+  return userIdFromClaims(data.claims, supabaseUrl)
+}
+
+function getOpenAI() {
+  const apiKey = process.env.OPENAI_API_KEY
+
+  if (!apiKey) {
+    const error = new Error('OPENAI_API_KEY is not configured.')
+    error.statusCode = 503
+    throw error
+  }
+
+  if (!openaiClient) {
+    openaiClient = new OpenAI({ apiKey })
+  }
+
+  return openaiClient
+}
+
+async function createOpenAIAdvice(prompt) {
+  const response = await getOpenAI().responses.create({
+    model: ADVICE_MODEL,
+    input: prompt,
+  })
+
+  return response
+}
+
+function boundedText(value, maxLength) {
+  if (typeof value !== 'string') {
+    return ''
+  }
+
+  return value.trim().slice(0, maxLength)
+}
+
+function buildAdvicePrompt({
+  year,
+  make,
+  model,
+  goal,
+  budget,
+  horsepowerGoal,
+}) {
+  return `
 You are the Project We Built It AI Garage automotive build advisor.
 
 Create a practical modification plan for this vehicle.
@@ -53,10 +182,10 @@ Model: ${model}
 Build goal: ${goal}
 Build budget: $${budget}
 Horsepower goal: ${
-        horsepowerGoal
-          ? `${horsepowerGoal} HP`
-          : 'No specific horsepower goal'
-      }
+    horsepowerGoal
+      ? `${horsepowerGoal} HP`
+      : 'No specific horsepower goal'
+  }
 
 IMPORTANT HORSEPOWER INSTRUCTIONS:
 
@@ -122,21 +251,155 @@ If no horsepower goal was provided, briefly explain that horsepower was not spec
 Identify modifications that should wait until safety, maintenance, reliability, and supporting systems are addressed.
 
 Be practical and realistic. Do not promise exact horsepower numbers when results depend on engine condition, tuning, fuel, drivetrain, or dyno measurements.
-      `,
-    })
+      `
+}
 
-    res.json({
-      advice: response.output_text,
-    })
-  } catch (error) {
-    console.error('AI Garage error:', error)
-
-    res.status(500).json({
-      error: 'Unable to generate AI Garage advice.',
-    })
+function bearerToken(header) {
+  if (typeof header !== 'string') {
+    return ''
   }
-})
 
-app.listen(port, () => {
-  console.log(`AI Garage API running on http://localhost:${port}`)
-})
+  const match = header.match(/^Bearer\s+(\S+)$/i)
+  return match ? match[1] : ''
+}
+
+export function createApp({
+  verifyAccessToken = verifySupabaseAccessToken,
+  createAdvice = createOpenAIAdvice,
+  corsOrigins = parseCorsOrigins(process.env.CORS_ORIGIN),
+  rateLimit = createRateLimiter({
+    limit: ADVICE_RATE_LIMIT,
+    windowMs: ADVICE_RATE_WINDOW_MS,
+  }),
+} = {}) {
+  const app = express()
+  const allowedOrigins = new Set(corsOrigins)
+
+  app.use(
+    cors({
+      origin(requestOrigin, callback) {
+        if (!requestOrigin) {
+          callback(null, true)
+          return
+        }
+
+        const normalized = requestOrigin.replace(/\/$/, '')
+        callback(null, allowedOrigins.has(normalized))
+      },
+    })
+  )
+  app.use(express.json({ limit: '32kb' }))
+
+  app.get('/api/health', (req, res) => {
+    res.json({ status: 'ok' })
+  })
+
+  app.post('/api/garage-advice', async (req, res) => {
+    try {
+      const token = bearerToken(req.get('authorization'))
+
+      if (!token) {
+        return res.status(401).json({
+          error: 'Sign in required.',
+        })
+      }
+
+      const userId = await verifyAccessToken(token)
+
+      if (!userId) {
+        return res.status(401).json({
+          error: 'Sign in required.',
+        })
+      }
+
+      const year = boundedText(req.body?.year, 10)
+      const make = boundedText(req.body?.make, 40)
+      const model = boundedText(req.body?.model, 60)
+      const goal = boundedText(req.body?.goal, 80)
+      const budget = Number(req.body?.budget)
+      const horsepowerInput = req.body?.horsepowerGoal
+      const horsepowerGoal =
+        horsepowerInput == null || horsepowerInput === ''
+          ? null
+          : Number(horsepowerInput)
+
+      const budgetIsValid =
+        Number.isFinite(budget) && budget > 0 && budget <= 10000000
+      const horsepowerIsValid =
+        horsepowerGoal == null ||
+        (Number.isFinite(horsepowerGoal) &&
+          horsepowerGoal >= 0 &&
+          horsepowerGoal <= 10000)
+
+      if (!year || !make || !model || !goal || !budgetIsValid || !horsepowerIsValid) {
+        return res.status(400).json({
+          error: 'Missing required vehicle or build information.',
+        })
+      }
+
+      const limitResult = rateLimit(userId)
+
+      if (!limitResult.allowed) {
+        res.set('Retry-After', String(limitResult.retryAfterSeconds))
+        return res.status(429).json({
+          error: 'Too many advice requests. Please wait and try again.',
+        })
+      }
+
+      const response = await createAdvice(
+        buildAdvicePrompt({
+          year,
+          make,
+          model,
+          goal,
+          budget,
+          horsepowerGoal,
+        })
+      )
+
+      const advice = response?.output_text
+
+      if (typeof advice !== 'string' || !advice.trim()) {
+        return res.status(502).json({
+          error: 'Unable to generate AI Garage advice.',
+        })
+      }
+
+      return res.json({ advice })
+    } catch (error) {
+      if (error instanceof AuthNotConfiguredError || error?.statusCode === 503) {
+        console.error('AI Garage is not configured:', error.message)
+        return res.status(503).json({
+          error: 'AI Garage advice is temporarily unavailable.',
+        })
+      }
+
+      console.error('AI Garage error:', error)
+
+      return res.status(500).json({
+        error: 'Unable to generate AI Garage advice.',
+      })
+    }
+  })
+
+  return app
+}
+
+function isDirectExecution() {
+  const entry = process.argv[1]
+
+  if (!entry) {
+    return false
+  }
+
+  return import.meta.url === pathToFileURL(path.resolve(entry)).href
+}
+
+if (isDirectExecution()) {
+  const port = process.env.PORT || 3001
+  const app = createApp()
+
+  app.listen(port, () => {
+    console.log(`AI Garage API running on http://localhost:${port}`)
+  })
+}
