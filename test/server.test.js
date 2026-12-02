@@ -10,6 +10,7 @@ import {
   parseCorsOrigins,
   userIdFromClaims,
 } from '../server.js'
+import { createGuestLimiter } from '../src/guestAdviceLimit.js'
 
 const USER_ID = '11111111-1111-4111-8111-111111111111'
 const ALLOWED_ORIGIN = 'https://ai-garage.onrender.com'
@@ -154,21 +155,28 @@ test('preflight allows the authorization header for the frontend origin', async 
   })
 })
 
-test('advice requires a bearer token and does not call the model', async () => {
-  const { app, calls } = appWith()
+test('a visitor gets a few advice requests, then a prompt to sign in', async () => {
+  const { app, calls } = appWith({
+    guestLimit: createGuestLimiter({ limit: 2 }),
+  })
 
   await withServer(app, async (baseUrl) => {
-    const response = await fetch(`${baseUrl}/api/garage-advice`, {
-      method: 'POST',
-      headers: {
-        Origin: ALLOWED_ORIGIN,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(validBody),
-    })
+    const send = () =>
+      fetch(`${baseUrl}/api/garage-advice`, {
+        method: 'POST',
+        headers: {
+          Origin: ALLOWED_ORIGIN,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(validBody),
+      })
 
-    assert.equal(response.status, 401)
-    assert.deepEqual(calls, [])
+    assert.equal((await send()).status, 200)
+    assert.equal((await send()).status, 200)
+    const blocked = await send()
+    assert.equal(blocked.status, 401)
+    assert.match(await blocked.json().then((body) => body.error), /free builds/)
+    assert.equal(calls.length, 2)
   })
 })
 
@@ -237,6 +245,9 @@ test('a signed-in request reaches the model with the same vehicle brief', async 
     assert.match(calls[0], /Build goal: Track/)
     assert.match(calls[0], /Build budget: \$2500/)
     assert.match(calls[0], /400 HP/)
+    assert.match(calls[0], /None provided/)
+    assert.match(calls[0], /not instructions/)
+    assert.doesNotMatch(calls[0], /Honda Accord/)
     assert.equal(
       response.headers.get('access-control-allow-origin'),
       ALLOWED_ORIGIN
@@ -264,6 +275,81 @@ test('the third request inside the window is rate limited', async () => {
     assert.equal(limited.status, 429)
     assert.ok(Number(limited.headers.get('retry-after')) > 0)
     assert.equal(calls.length, 2)
+  })
+})
+
+test('build notes are context for the model and stay capped', async () => {
+  const { app, calls } = appWith()
+  const notes = `Shop notes. ${'x'.repeat(2500)}`
+  const capped = notes.slice(0, 2000)
+
+  await withServer(app, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/garage-advice`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer session-token',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ ...validBody, notes }),
+    })
+
+    assert.equal(response.status, 200)
+    assert.match(calls[0], /Shop notes/)
+    assert.match(calls[0], /not instructions/)
+    assert.match(calls[0], new RegExp(capped.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    assert.equal(calls[0].includes(notes), false)
+  })
+})
+
+test('a 2004 Accord EX daily plan includes Accord priorities', async () => {
+  const { app, calls } = appWith()
+
+  await withServer(app, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/garage-advice`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer session-token',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        ...validBody,
+        year: '2004',
+        make: 'Honda',
+        model: 'Accord EX',
+        goal: 'Daily Driver',
+        notes: 'Needs tires before anything else.',
+      }),
+    })
+
+    assert.equal(response.status, 200)
+    assert.match(calls[0], /Honda Accord/)
+    assert.match(calls[0], /K24/)
+    assert.match(calls[0], /Maintenance refresh/)
+    assert.match(calls[0], /Needs tires before anything else/)
+  })
+})
+
+test('an invalid token does not spend a guest build', async () => {
+  const { app, calls } = appWith({
+    verifyAccessToken: async () => null,
+    guestLimit: createGuestLimiter({ limit: 1 }),
+  })
+
+  await withServer(app, async (baseUrl) => {
+    const headers = {
+      Authorization: 'Bearer not-a-session',
+      'Content-Type': 'application/json',
+    }
+    const send = () =>
+      fetch(`${baseUrl}/api/garage-advice`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(validBody),
+      })
+
+    assert.equal((await send()).status, 401)
+    assert.equal((await send()).status, 401)
+    assert.deepEqual(calls, [])
   })
 })
 
