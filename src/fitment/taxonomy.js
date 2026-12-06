@@ -1,15 +1,26 @@
-// eBay Taxonomy compatibility values for category 6028.
-// Trim and Engine strings come from get_compatibility_property_values.
-// Marketplace EBAY_US selects the category tree. Category 6028 is an eBay
-// Motors parts category, so a Motors tree is used only when the US tree
-// does not publish compatibility properties for that category.
+// eBay Taxonomy compatibility values.
+// Parts search stays on category 6028. That parent category is disabled for
+// parts compatibility (errorId 62101), so these lookups use a
+// compatibility-enabled category. 33559 is the default; 33564 also works.
+// Set EBAY_COMPATIBILITY_CATEGORY_ID to override it.
+// Marketplace EBAY_US selects the category tree. The Motors US tree is used
+// when the default US tree does not publish compatibility for the category.
 // Responses are cached. Tokens and error bodies are never logged.
 
 import { discardBody } from '../ebayAuth.js'
+import { matchCatalogTrim } from './vehicles.js'
 
 const TAXONOMY_ORIGIN = 'https://api.ebay.com/commerce/taxonomy/v1'
-export const EBAY_COMPATIBILITY_CATEGORY_ID = '6028'
+export const DEFAULT_TAXONOMY_CATEGORY_ID = '33559'
 export const EBAY_US_MARKETPLACE_ID = 'EBAY_US'
+
+export function taxonomyCategoryId(env = {}) {
+  const raw =
+    typeof env?.EBAY_COMPATIBILITY_CATEGORY_ID === 'string'
+      ? env.EBAY_COMPATIBILITY_CATEGORY_ID.trim()
+      : ''
+  return /^\d{3,12}$/.test(raw) ? raw : DEFAULT_TAXONOMY_CATEGORY_ID
+}
 // Documented category tree for eBay Motors US. Not the default EBAY_US tree.
 const EBAY_MOTORS_US_TREE_ID = '100'
 const VALUE_LIMIT = 100
@@ -74,7 +85,8 @@ function createTtlCache({ now }) {
 export function createTaxonomyCatalog({
   fetchImpl = globalThis.fetch,
   now = () => Date.now(),
-  categoryId = EBAY_COMPATIBILITY_CATEGORY_ID,
+  env = process.env,
+  categoryId = taxonomyCategoryId(env),
   marketplaceId = EBAY_US_MARKETPLACE_ID,
 } = {}) {
   const cache = createTtlCache({ now })
@@ -188,7 +200,7 @@ export function createTaxonomyCatalog({
   }
 
   return {
-    async vehicleCatalog(token, { year, make, model, trim = '' } = {}) {
+    async vehicleCatalog(token, { year, make, model, trim = '', bodyStyle = '' } = {}) {
       if (!token || !year || !make || !model) return null
 
       const properties = await propertiesFor(token)
@@ -206,11 +218,8 @@ export function createTaxonomyCatalog({
       if (names.trim && !trims) return null
 
       const engineFilter = [...base]
-      if (names.trim && trim && Array.isArray(trims)) {
-        const exact = trims.find((value) => value === trim)
-          || trims.find((value) => value.toLowerCase() === trim.toLowerCase())
-        if (exact) engineFilter.push([names.trim, exact])
-      }
+      const resolvedTrim = matchCatalogTrim(trims || [], trim, bodyStyle)
+      if (names.trim && resolvedTrim) engineFilter.push([names.trim, resolvedTrim])
 
       const engines = names.engine
         ? await propertyValues(

@@ -72,6 +72,7 @@ export default function FitmentFields({
           model: vehicle.model,
         })
         if (trim.trim()) params.set('trim', trim.trim())
+        if (bodyStyle.trim()) params.set('bodyStyle', bodyStyle.trim())
         const response = await fetch(
           apiUrl(`/api/fitment-options?${params.toString()}`),
           { signal: controller.signal }
@@ -95,7 +96,7 @@ export default function FitmentFields({
       controller.abort()
       clearTimeout(timer)
     }
-  }, [launch, vehicle.year, vehicle.make, vehicle.model, trim])
+  }, [launch, vehicle.year, vehicle.make, vehicle.model, trim, bodyStyle])
 
   const remoteReady =
     remote?.source === 'ebay' &&
@@ -119,6 +120,11 @@ export default function FitmentFields({
         onChange={onTrimChange}
         options={trimOptions}
         placeholder={launch ? 'Optional' : 'EX (optional)'}
+        help={
+          remoteReady
+            ? 'eBay lists trim and body together, such as EX Sedan 4-Door.'
+            : ''
+        }
       />
       <SpecControl
         label="Body style"

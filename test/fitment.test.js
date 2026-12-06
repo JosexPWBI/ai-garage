@@ -23,6 +23,7 @@ import {
   confirmFitmentSelection,
   ebayCompatibilityFilter,
   launchSpecChoices,
+  matchCatalogTrim,
   normalizeVehicle,
   partsKeyword,
 } from '../src/fitment/vehicles.js'
@@ -211,8 +212,49 @@ test('the eBay compatibility filter uses Year, Make, Model, Trim, and Engine', (
   assert.equal(partsKeyword({ part: 'front brake rotors' }, confirmed).includes(engine), false)
 })
 
-test('an engine that is not in the eBay list blocks fitment', () => {
-  const blocked = confirmFitmentSelection(
+const ACCORD_TRIMS = [
+  'DX Sedan 4-Door',
+  'EX Coupe 2-Door',
+  'EX Sedan 4-Door',
+  'LX Coupe 2-Door',
+  'LX Sedan 4-Door',
+]
+
+test('eBay trim strings combine trim and body style', () => {
+  assert.equal(matchCatalogTrim(ACCORD_TRIMS, 'EX', 'Sedan'), 'EX Sedan 4-Door')
+  assert.equal(matchCatalogTrim(ACCORD_TRIMS, 'EX', 'Coupe'), 'EX Coupe 2-Door')
+  assert.equal(matchCatalogTrim(ACCORD_TRIMS, 'EX Sedan 4-Door', 'Sedan'), 'EX Sedan 4-Door')
+  assert.equal(matchCatalogTrim(ACCORD_TRIMS, 'EX'), null)
+  assert.equal(matchCatalogTrim(ACCORD_TRIMS, 'EX Sedan 4-Door', 'Coupe'), null)
+
+  const engine = '2.4L 2354CC 144Cu. In. l4 GAS DOHC Naturally Aspirated'
+  const confirmed = confirmFitmentSelection(
+    normalizeVehicle({
+      year: '2004',
+      make: 'Honda',
+      model: 'Accord',
+      trim: 'EX',
+      bodyStyle: 'Sedan',
+      engine,
+    }),
+    {
+      trims: ACCORD_TRIMS,
+      engines: [engine, '3.0L 2997CC V6 GAS SOHC Naturally Aspirated'],
+      bodyStyles: null,
+      names: { year: 'Year', make: 'Make', model: 'Model', trim: 'Trim', engine: 'Engine' },
+    }
+  )
+  assert.equal(confirmed.resolved, true)
+  assert.equal(confirmed.trim, 'EX Sedan 4-Door')
+  assert.equal(confirmed.engine, engine)
+  assert.equal(
+    ebayCompatibilityFilter(confirmed),
+    `Year:2004;Make:Honda;Model:Accord;Trim:EX Sedan 4-Door;Engine:${engine}`
+  )
+})
+
+test('an engine that is not in the eBay list is omitted and the check still runs', () => {
+  const checked = confirmFitmentSelection(
     normalizeVehicle({
       year: '2004',
       make: 'Honda',
@@ -228,9 +270,13 @@ test('an engine that is not in the eBay list blocks fitment', () => {
     }
   )
 
-  assert.equal(blocked.resolved, false)
-  assert.equal(blocked.engine, null)
-  assert.equal(ebayCompatibilityFilter(blocked), null)
+  assert.equal(checked.resolved, true)
+  assert.equal(checked.engine, null)
+  assert.equal(checked.trim, 'EX')
+  assert.equal(
+    ebayCompatibilityFilter(checked),
+    'Year:2004;Make:Honda;Model:Accord;Trim:EX'
+  )
 })
 
 test('a trim eBay does not list is not sent, and a parsed trim can be dropped', () => {
@@ -247,8 +293,9 @@ test('a trim eBay does not list is not sent, and a parsed trim can be dropped', 
       names: { trim: 'Trim', engine: 'Engine' },
     }
   )
-  assert.equal(explicit.resolved, false)
-  assert.equal(ebayCompatibilityFilter(explicit), null)
+  assert.equal(explicit.resolved, true)
+  assert.equal(explicit.trim, null)
+  assert.equal(ebayCompatibilityFilter(explicit), 'Year:2004;Make:Honda;Model:Accord')
 
   const parsed = confirmFitmentSelection(
     normalizeVehicle({ year: '2004', make: 'Honda', model: 'Accord EX' }),
@@ -263,19 +310,25 @@ test('a trim eBay does not list is not sent, and a parsed trim can be dropped', 
   assert.equal(ebayCompatibilityFilter(parsed), 'Year:2004;Make:Honda;Model:Accord')
 })
 
-test('without a taxonomy catalog an unverified engine is not checked', () => {
+test('a failed taxonomy lookup checks Year, Make, and Model only', () => {
   const vehicle = confirmFitmentSelection(
     normalizeVehicle({
       year: '2004',
       make: 'Honda',
       model: 'Accord',
       trim: 'EX',
+      bodyStyle: 'Sedan',
       engine: '2.4L I4',
     }),
     null
   )
-  assert.equal(vehicle.resolved, false)
-  assert.equal(ebayCompatibilityFilter(vehicle), null)
+  assert.equal(vehicle.resolved, true)
+  assert.equal(vehicle.trim, 'EX')
+  assert.equal(vehicle.engine, null)
+  assert.equal(
+    ebayCompatibilityFilter(vehicle),
+    'Year:2004;Make:Honda;Model:Accord'
+  )
 
   const choices = launchSpecChoices(
     normalizeVehicle({ year: '2004', make: 'Honda', model: 'Accord' })

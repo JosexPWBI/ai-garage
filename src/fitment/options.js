@@ -12,7 +12,7 @@ export function createFitmentOptions({
   now = () => Date.now(),
 } = {}) {
   const accessToken = createEbayAccessToken({ fetchImpl, env, now })
-  const taxonomy = createTaxonomyCatalog({ fetchImpl, now })
+  const taxonomy = createTaxonomyCatalog({ fetchImpl, now, env })
 
   return async function fitmentOptions(query) {
     const vehicle = normalizeVehicle({
@@ -38,6 +38,7 @@ export function createFitmentOptions({
       make: vehicle.make,
       model: vehicle.model,
       trim: typeof query?.trim === 'string' ? query.trim : '',
+      bodyStyle: typeof query?.bodyStyle === 'string' ? query.bodyStyle : '',
     })
 
     if (!catalog) throw partsUnavailable()

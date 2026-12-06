@@ -226,7 +226,7 @@ export function createEbayPartsSearch({
 } = {}) {
   let categoryScoped = true
   const accessToken = createEbayAccessToken({ fetchImpl, env, now, tokenSkewMs })
-  const taxonomy = createTaxonomyCatalog({ fetchImpl, now })
+  const taxonomy = createTaxonomyCatalog({ fetchImpl, now, env })
   const cache = createCompatibilityCache({ now })
   const budget = createCheckBudget({
     now,
@@ -337,12 +337,13 @@ export function createEbayPartsSearch({
     const token = await accessToken()
     let vehicle = normalized
     if (normalized.launchPlatform && normalized.resolved) {
-      const catalog = await taxonomy.vehicleCatalog(token, {
-        year: normalized.year,
-        make: normalized.make,
-        model: normalized.model,
-        trim: normalized.trim || '',
-      })
+      const         catalog = await taxonomy.vehicleCatalog(token, {
+          year: normalized.year,
+          make: normalized.make,
+          model: normalized.model,
+          trim: normalized.trim || '',
+          bodyStyle: normalized.bodyStyle || '',
+        })
       vehicle = confirmFitmentSelection(normalized, catalog)
     }
     const filter = ebayCompatibilityFilter(vehicle)

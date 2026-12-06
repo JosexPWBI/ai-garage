@@ -428,8 +428,9 @@ export function createApp({
       const make = partsField(req.query?.make, PARTS_MAKE_MAX)
       const model = partsField(req.query?.model, PARTS_MODEL_MAX)
       const trim = optionalPartsField(req.query?.trim, PARTS_SPEC_MAX)
+      const bodyStyle = optionalPartsField(req.query?.bodyStyle, PARTS_SPEC_MAX)
 
-      if (!year || !make || !model || !trim.ok) {
+      if (!year || !make || !model || !trim.ok || !bodyStyle.ok) {
         return res.status(400).json({
           error: 'Enter a vehicle year, make, and model.',
         })
@@ -448,6 +449,7 @@ export function createApp({
         make,
         model,
         trim: trim.value,
+        bodyStyle: bodyStyle.value,
       })
 
       return res.json(options)

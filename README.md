@@ -27,6 +27,7 @@ Build notes from the form are sent with the advice request, capped at 2,000 char
 | `EBAY_APP_ID` | Yes | eBay production client ID. Used only to mint a client-credentials token. |
 | `EBAY_CERT_ID` | Yes | eBay production client secret. Used only to mint that token. |
 | `EBAY_DEV_ID` | No | May be set for the eBay developer account. Parts search does not read it. |
+| `EBAY_COMPATIBILITY_CATEGORY_ID` | No | Category used for Taxonomy trim and engine lists. Default is `33559`. Parts search still uses category `6028`. |
 | `SEMA_API_KEY` | No | Reserved for the SEMA Data API v2 (ACES/PIES) fitment provider. Leave empty. The stub does nothing unless this is set, and even then it does not call SEMA. |
 | `SEMA_API_BASE_URL` | No | Reserved base URL for a future SEMA Data API v2 client. Leave empty. The stub does not read it. |
 
@@ -34,7 +35,7 @@ These are set on the API service. Do not commit the values. If `EBAY_APP_ID` or 
 
 Query parameters are `year`, `make`, `model`, and `part`, plus optional `trim`, `bodyStyle`, and `engine`. Each value is length-limited. The API requests an application token (`scope` `https://api.ebay.com/oauth/api_scope`), keeps that token in memory, and refreshes it shortly before `expires_in`. Credentials are read from the environment only and are never logged or returned.
 
-`GET /api/fitment-options` returns trim and engine strings for a resolved launch-platform car. It calls the Taxonomy API `get_compatibility_property_values` for category `6028` on marketplace `EBAY_US`, and caches those values for 24 hours. The Find Parts form and the saved garage car use that list. Lookups are limited to 60 per IP per hour and 2,000 per process per day, separate from parts search. If eBay is unavailable, the form keeps its local trim and body lists and does not invent an engine.
+`GET /api/fitment-options` returns trim and engine strings for a resolved launch-platform car. It calls the Taxonomy API `get_compatibility_property_values` on marketplace `EBAY_US`. Parts search stays on category `6028`. Taxonomy uses category `33559` because `6028` is disabled for parts compatibility. Set `EBAY_COMPATIBILITY_CATEGORY_ID` to use another compatibility-enabled category, such as leaf `33564`. Values are cached for 24 hours. eBay's Trim value joins trim and body style, for example `EX Sedan 4-Door`. The form shows those exact strings, and a separate trim and body style are sent only when they map to one of them. Lookups are limited to 60 per IP per hour and 2,000 per process per day, separate from parts search. If the taxonomy lookup fails, the compatibility check still runs with Year, Make, and Model only. A badge still requires eBay to return `COMPATIBLE`.
 
 Search uses marketplace `EBAY_US` and a keyword built from the vehicle and the part, scoped to eBay Motors parts and accessories (category `6028`) when that category is accepted. Launch platforms are Honda Accord, Honda Civic, Mazda MX-5 Miata, Toyota 86 / GR86 / Scion FR-S / Subaru BRZ, Subaru WRX, and Nissan Z (350Z, 370Z, and the 2023-on Z). The year, make, and model are normalized to those catalog names, and a known trim or body style is kept when the text gives one.
 

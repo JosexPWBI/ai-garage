@@ -622,16 +622,53 @@ export function exactCatalogValue(list, text) {
   return matches.length === 1 ? matches[0] : null
 }
 
-function blockFitment(vehicle) {
+const BODY_WORDS = new Set([
+  'sedan',
+  'coupe',
+  'hatchback',
+  'wagon',
+  'convertible',
+  'fastback',
+  'roadster',
+])
+
+function catalogWords(value) {
+  return catalogKey(value).split(' ').filter(Boolean)
+}
+
+// eBay Trim values join trim and body, for example "EX Sedan 4-Door".
+// A separate trim and body style map to that string only when one value matches.
+export function matchCatalogTrim(list, trim, bodyStyle = '') {
+  if (!trim || !Array.isArray(list) || list.length === 0) return null
+
+  const exact = exactCatalogValue(list, trim)
+  if (exact) {
+    if (!bodyStyle) return exact
+    const exactWords = catalogWords(exact)
+    const mentionsBody = exactWords.some((word) => BODY_WORDS.has(word))
+    if (!mentionsBody || exactWords.includes(catalogKey(bodyStyle))) return exact
+    return null
+  }
+
+  const trimWords = catalogWords(trim)
+  if (trimWords.length === 0) return null
+  const bodyWords = bodyStyle ? catalogWords(bodyStyle) : []
+  const matches = list.filter((value) => {
+    const words = catalogWords(value)
+    return (
+      trimWords.every((word) => words.includes(word)) &&
+      bodyWords.every((word) => words.includes(word))
+    )
+  })
+  return matches.length === 1 ? matches[0] : null
+}
+
+function identityOnly(vehicle) {
   return {
     ...vehicle,
-    trim: null,
     engine: null,
-    trimSource: null,
-    trimUnverified: false,
     bodyProperty: null,
-    resolved: false,
-    ambiguous: true,
+    fitmentDetail: 'identity',
   }
 }
 
@@ -645,34 +682,18 @@ export function confirmFitmentSelection(vehicle, catalog) {
     ? { ...vehicle, compatibilityNames: names }
     : vehicle
 
-  if (!catalog) {
-    if (vehicle.engine || vehicle.trimUnverified) return blockFitment(withNames)
-    if (vehicle.bodyUnverified) {
-      return { ...withNames, bodyStyle: null, bodyUnverified: false }
-    }
-    return withNames
-  }
+  // A failed taxonomy lookup still checks Year, Make, and Model.
+  // Trim and Engine are omitted because their local text is not eBay's string.
+  if (!catalog) return identityOnly(withNames)
 
-  let trim = vehicle.trim
-  if (trim) {
-    const exact = exactCatalogValue(catalog.trims, trim)
-    if (exact) {
-      trim = exact
-    } else if (!names?.trim) {
-      if (vehicle.trimUnverified) return blockFitment(withNames)
-    } else if (vehicle.trimSource === 'parsed') {
-      trim = null
-    } else {
-      return blockFitment(withNames)
-    }
+  let trim = null
+  if (vehicle.trim && names?.trim && Array.isArray(catalog.trims)) {
+    trim = matchCatalogTrim(catalog.trims, vehicle.trim, vehicle.bodyStyle)
   }
 
   let engine = null
-  if (vehicle.engine) {
-    if (!names?.engine || catalog.engines == null) return blockFitment(withNames)
-    const exact = exactCatalogValue(catalog.engines, vehicle.engine)
-    if (!exact) return blockFitment(withNames)
-    engine = exact
+  if (vehicle.engine && names?.engine && Array.isArray(catalog.engines)) {
+    engine = exactCatalogValue(catalog.engines, vehicle.engine)
   }
 
   let bodyStyle = vehicle.bodyStyle
@@ -712,10 +733,12 @@ export function compatibilityPairs(vehicle) {
     [names.make, vehicle.make],
     [names.model, vehicle.model],
   ]
-  if (vehicle.trim && names.trim) pairs.push([names.trim, vehicle.trim])
-  if (vehicle.engine && names.engine) pairs.push([names.engine, vehicle.engine])
-  if (vehicle.bodyProperty && vehicle.bodyStyle) {
-    pairs.push([vehicle.bodyProperty, vehicle.bodyStyle])
+  if (vehicle.fitmentDetail !== 'identity') {
+    if (vehicle.trim && names.trim) pairs.push([names.trim, vehicle.trim])
+    if (vehicle.engine && names.engine) pairs.push([names.engine, vehicle.engine])
+    if (vehicle.bodyProperty && vehicle.bodyStyle) {
+      pairs.push([vehicle.bodyProperty, vehicle.bodyStyle])
+    }
   }
 
   if (
