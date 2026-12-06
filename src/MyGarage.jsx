@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react'
 import { supabase } from './supabaseClient'
-import { isMissingAdviceColumn } from './buildAdvice'
+import {
+  isMissingAdviceColumn,
+  isMissingVehicleSpecColumn,
+  vehicleSpecFromRow,
+} from './buildAdvice'
 
 export default function MyGarage({ onBack }) {
   const [selectedBuild, setSelectedBuild] = useState(null)
@@ -25,6 +29,7 @@ export default function MyGarage({ onBack }) {
       if (user) {
         const columns =
           'id, user_id, year, make, model, goal, budget, notes, recommendations, is_public, created_at'
+        const specColumns = `${columns}, trim, body_style, engine`
         const loadBuilds = (select) =>
           supabase
             .from('Builds')
@@ -37,11 +42,20 @@ export default function MyGarage({ onBack }) {
         let {
           data: builds,
           error: buildsError,
-        } = await loadBuilds(`${columns}, ai_advice`)
+        } = await loadBuilds(`${specColumns}, ai_advice`)
 
         if (buildsError && isMissingAdviceColumn(buildsError)) {
           ;({ data: builds, error: buildsError } =
-            await loadBuilds(columns))
+            await loadBuilds(specColumns))
+        }
+
+        if (buildsError && isMissingVehicleSpecColumn(buildsError)) {
+          ;({ data: builds, error: buildsError } =
+            await loadBuilds(`${columns}, ai_advice`))
+          if (buildsError && isMissingAdviceColumn(buildsError)) {
+            ;({ data: builds, error: buildsError } =
+              await loadBuilds(columns))
+          }
         }
 
         if (buildsError) {
@@ -54,12 +68,25 @@ export default function MyGarage({ onBack }) {
             `Could not load your garage: ${buildsError.message}`
           )
         } else {
+          let previousBuilds = []
+          try {
+            previousBuilds = JSON.parse(
+              localStorage.getItem('pwbiSavedBuilds') || '[]'
+            )
+          } catch {
+            previousBuilds = []
+          }
+
           const formattedBuilds = (builds || []).map((build) => ({
             id: build.id,
             user_id: build.user_id,
             year: build.year,
             make: build.make,
             model: build.model,
+            ...vehicleSpecFromRow(
+              build,
+              previousBuilds.find((entry) => entry?.id === build.id)
+            ),
             goal: build.goal,
             budget: Number(build.budget || 0),
             notes: build.notes || '',
@@ -128,6 +155,20 @@ export default function MyGarage({ onBack }) {
 
         <section>
           <h2>Build Details</h2>
+
+          {(selectedBuild.trim ||
+            selectedBuild.bodyStyle ||
+            selectedBuild.engine) && (
+            <p>
+              {[
+                selectedBuild.trim,
+                selectedBuild.bodyStyle,
+                selectedBuild.engine,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          )}
 
           <p>
             Build Goal: {selectedBuild.goal}
@@ -285,6 +326,14 @@ export default function MyGarage({ onBack }) {
                     {build.year} {build.make}{' '}
                     {build.model}
                   </h3>
+
+                  {(build.trim || build.bodyStyle || build.engine) && (
+                    <p>
+                      {[build.trim, build.bodyStyle, build.engine]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  )}
 
                   <p>
                     Budget: $

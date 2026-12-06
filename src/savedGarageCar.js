@@ -25,7 +25,14 @@ export function savedGarageCar(builds) {
     const time = Number.isFinite(stamp) ? stamp : 0
 
     if (!chosen || time >= chosenTime) {
-      chosen = { year, make, model }
+      chosen = {
+        year,
+        make,
+        model,
+        trim: fieldText(build.trim),
+        bodyStyle: fieldText(build.bodyStyle ?? build.body_style),
+        engine: fieldText(build.engine),
+      }
       chosenTime = time
     }
   }

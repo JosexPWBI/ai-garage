@@ -91,6 +91,8 @@ export function compatibilityCacheKey(vehicle, itemId) {
     vehicle?.make || '',
     vehicle?.model || '',
     vehicle?.trim || '',
+    vehicle?.engine || '',
+    vehicle?.bodyProperty ? vehicle.bodyStyle || '' : '',
   ].join('\u0000')
 }
 

@@ -32,11 +32,13 @@ Build notes from the form are sent with the advice request, capped at 2,000 char
 
 These are set on the API service. Do not commit the values. If `EBAY_APP_ID` or `EBAY_CERT_ID` is missing, the route returns 503.
 
-Query parameters are `year`, `make`, `model`, and `part`, plus optional `trim` and `bodyStyle`. Each value is length-limited. The API requests an application token (`scope` `https://api.ebay.com/oauth/api_scope`), keeps that token in memory, and refreshes it shortly before `expires_in`. Credentials are read from the environment only and are never logged or returned.
+Query parameters are `year`, `make`, `model`, and `part`, plus optional `trim`, `bodyStyle`, and `engine`. Each value is length-limited. The API requests an application token (`scope` `https://api.ebay.com/oauth/api_scope`), keeps that token in memory, and refreshes it shortly before `expires_in`. Credentials are read from the environment only and are never logged or returned.
+
+`GET /api/fitment-options` returns trim and engine strings for a resolved launch-platform car. It calls the Taxonomy API `get_compatibility_property_values` for category `6028` on marketplace `EBAY_US`, and caches those values for 24 hours. The Find Parts form and the saved garage car use that list. Lookups are limited to 60 per IP per hour and 2,000 per process per day, separate from parts search. If eBay is unavailable, the form keeps its local trim and body lists and does not invent an engine.
 
 Search uses marketplace `EBAY_US` and a keyword built from the vehicle and the part, scoped to eBay Motors parts and accessories (category `6028`) when that category is accepted. Launch platforms are Honda Accord, Honda Civic, Mazda MX-5 Miata, Toyota 86 / GR86 / Scion FR-S / Subaru BRZ, Subaru WRX, and Nissan Z (350Z, 370Z, and the 2023-on Z). The year, make, and model are normalized to those catalog names, and a known trim or body style is kept when the text gives one.
 
-For a resolved launch-platform vehicle, search sends `compatibility_filter` as `Year`, `Make`, `Model`, and `Trim` when a trim is known. Each returned listing is then checked with `POST /buy/browse/v1/item/{item_id}/check_compatibility`. The badge `Fits your car (eBay fitment)` is shown only when that call returns `COMPATIBLE`. `NOT_COMPATIBLE` listings are dropped. `UNDETERMINED`, a failed call, an unrecognized status, or a vehicle that matches a launch family but not one catalog identity (for example a 2009 Nissan Z) stay in the results with `Needs manual fitment verification` and no badge. Fitment is never inferred from a listing title or from an LLM. `compatibilityMatch` on the search response is used only to decide which listings to check first.
+For a resolved launch-platform vehicle, search sends `compatibility_filter` as `Year`, `Make`, `Model`, `Trim` when a trim is known, and `Engine` when the engine matches an eBay taxonomy value. The same properties are sent to `POST /buy/browse/v1/item/{item_id}/check_compatibility`, using the property names eBay returned. The badge `Fits your car (eBay fitment)` is shown only when that call returns `COMPATIBLE`. `NOT_COMPATIBLE` listings are dropped. `UNDETERMINED`, a failed call, an unrecognized status, an engine or trim that is not in eBay's list, or a vehicle that matches a launch family but not one catalog identity (for example a 2009 Nissan Z) stay in the results with `Needs manual fitment verification` and no badge. Fitment is never inferred from a listing title or from an LLM. `compatibilityMatch` on the search response is used only to decide which listings to check first.
 
 Vehicles outside the launch platforms still search. They get no fit badge, and the response notice is `Verified fitment coming later.`
 
@@ -48,9 +50,11 @@ SEMA is a second fitment provider behind the same interface. It is disabled unle
 
 `supabase/migrations/20261202172159_builds_ai_advice.sql` adds nullable `ai_advice` text to `public."Builds"`. Run that file in the Supabase SQL editor for the project in `VITE_SUPABASE_URL`. It is safe to run more than once. On the AI Garage 2 project the column is already present, so the statement changes nothing there. Until it has been run on a project that does not have the column, saving a build still works and simply does not store the advisor text. No new Render environment variables are required for this change.
 
+`supabase/migrations/20261206210000_builds_vehicle_spec.sql` adds nullable `trim`, `body_style`, and `engine` text columns to `public."Builds"`. Run that file in the same SQL editor. It is safe to run more than once. Until it has been run, saving a build still works and keeps those three fields in the browser backup only.
+
 ## Frontend environment variables
 
-These are already used by the Vite app. No new frontend variables are required.
+These are already used by the Vite app. No new frontend variable is required for production. `VITE_API_ORIGIN` is optional and only overrides the API host for a local frontend; when it is unset, the site calls `https://ai-garage-api.onrender.com`.
 
 | Name | Purpose |
 | --- | --- |

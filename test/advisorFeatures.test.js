@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   adviceForInsert,
   isMissingAdviceColumn,
+  isMissingVehicleSpecColumn,
 } from '../src/buildAdvice.js'
 import {
   GUEST_ADVICE_LIMIT,
@@ -81,6 +82,13 @@ test('saved advice is trimmed and a missing column is recognizable', () => {
     true
   )
   assert.equal(isMissingAdviceColumn({ message: 'permission denied' }), false)
+  assert.equal(
+    isMissingVehicleSpecColumn({
+      message: "Could not find the 'engine' column of 'Builds' in the schema cache",
+    }),
+    true
+  )
+  assert.equal(isMissingVehicleSpecColumn({ message: 'permission denied' }), false)
 })
 
 test('guests have five builds stored in the browser', () => {

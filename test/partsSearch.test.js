@@ -13,6 +13,7 @@ import {
   createEbayPartsSearch,
   mapEbayItemSummaries,
 } from '../src/ebayParts.js'
+import { createFitmentOptions } from '../src/fitment/options.js'
 import { savedGarageCar } from '../src/savedGarageCar.js'
 
 const ALLOWED_ORIGIN = 'https://ai-garage.onrender.com'
@@ -47,6 +48,55 @@ function jsonResponse(body, status = 200) {
   }
 }
 
+const ACCORD_ENGINE = '2.4L 2354CC 144Cu. In. l4 GAS DOHC Naturally Aspirated'
+
+function taxonomyPayload(href, taxonomy) {
+  if (!taxonomy || !href.includes('/commerce/taxonomy/')) return null
+
+  if (href.includes('get_default_category_tree_id')) {
+    const url = new URL(href)
+    if (url.searchParams.get('marketplace_id') !== 'EBAY_US') {
+      return jsonResponse({ errors: [{ message: CERT_ID }] }, 400)
+    }
+    return jsonResponse({ categoryTreeId: taxonomy.treeId || '0' })
+  }
+
+  if (
+    taxonomy.motorsOnly &&
+    href.includes('/category_tree/0/get_compatibility_properties')
+  ) {
+    return jsonResponse({ errors: [{ message: CERT_ID }] }, 400)
+  }
+
+  if (href.includes('get_compatibility_properties')) {
+    const names = taxonomy.properties || ['Year', 'Make', 'Model', 'Trim', 'Engine']
+    return jsonResponse({
+      compatibilityProperties: names.map((name) => ({
+        name,
+        localizedName: name,
+      })),
+    })
+  }
+
+  if (href.includes('get_compatibility_property_values')) {
+    const url = new URL(href)
+    const property = url.searchParams.get('compatibility_property')
+    const filter = url.searchParams.get('filter') || ''
+    const values =
+      property === (taxonomy.engineName || 'Engine')
+        ? taxonomy.engines || []
+        : property === 'Trim'
+          ? taxonomy.trims || []
+          : taxonomy.bodies || []
+    return jsonResponse({
+      compatibilityPropertyValues: values.map((value) => ({ value })),
+      filter,
+    })
+  }
+
+  return null
+}
+
 function ebayFetch({
   categoryStatus = 200,
   tokenStatus = 200,
@@ -54,12 +104,16 @@ function ebayFetch({
   compatibilityStatus = 'COMPATIBLE',
   compatibilityById = null,
   failCompatibility = false,
+  taxonomy = null,
 } = {}) {
   const calls = []
 
   const fetchImpl = async (url, options = {}) => {
     const href = String(url)
     calls.push({ href, options })
+
+    const taxonomyResult = taxonomyPayload(href, taxonomy)
+    if (taxonomyResult) return taxonomyResult
 
     if (href.includes('/identity/v1/oauth2/token')) {
       if (tokenStatus !== 200) {
@@ -674,6 +728,180 @@ test('compatibility checks are cached and capped', async () => {
   })
 })
 
+test('a catalog engine and trim are sent with eBay property names', async () => {
+  const { app, calls } = appWithEbay({
+    taxonomy: {
+      trims: ['EX', 'LX'],
+      engines: [ACCORD_ENGINE],
+    },
+  })
+
+  await withServer(app, async (baseUrl) => {
+    const response = await fetch(
+      partsUrl(baseUrl, {
+        trim: 'EX',
+        bodyStyle: 'Sedan',
+        engine: ACCORD_ENGINE.toLowerCase(),
+      })
+    )
+    const body = await response.json()
+    const search = calls.find((call) => call.href.includes('/item_summary/search'))
+    const check = calls.find((call) => call.href.includes('/check_compatibility'))
+    const values = calls.filter((call) =>
+      call.href.includes('get_compatibility_property_values')
+    )
+    const trimValues = values.find((call) =>
+      call.href.includes('compatibility_property=Trim')
+    )
+
+    assert.equal(response.status, 200)
+    assert.equal(body.vehicle.engine, ACCORD_ENGINE)
+    assert.equal(body.vehicle.trim, 'EX')
+    assert.equal(body.items[0].fitmentStatus, 'COMPATIBLE')
+    assert.equal(body.items[0].fitmentSource, 'ebay')
+    assert.equal(trimValues.options.headers['X-EBAY-C-MARKETPLACE-ID'], 'EBAY_US')
+    assert.match(trimValues.href, /category_id=6028/)
+    assert.match(new URL(trimValues.href).searchParams.get('filter'), /Year:2004,Make:Honda,Model:Accord/)
+    assert.equal(
+      new URL(search.href).searchParams.get('compatibility_filter'),
+      `Year:2004;Make:Honda;Model:Accord;Trim:EX;Engine:${ACCORD_ENGINE}`
+    )
+    assert.deepEqual(JSON.parse(check.options.body).compatibilityProperties, [
+      { name: 'Year', value: '2004' },
+      { name: 'Make', value: 'Honda' },
+      { name: 'Model', value: 'Accord' },
+      { name: 'Trim', value: 'EX' },
+      { name: 'Engine', value: ACCORD_ENGINE },
+    ])
+    assert.equal(JSON.stringify(body).includes(APP_ID), false)
+    assert.equal(JSON.stringify(body).includes(CERT_ID), false)
+    assert.equal(JSON.stringify(body).includes(TOKEN), false)
+  })
+})
+
+test('an engine outside the eBay list does not call compatibility', async () => {
+  const { app, calls } = appWithEbay({
+    taxonomy: {
+      trims: ['EX'],
+      engines: ['3.0L 2998CC V6 GAS SOHC Naturally Aspirated'],
+    },
+  })
+
+  await withServer(app, async (baseUrl) => {
+    const response = await fetch(
+      partsUrl(baseUrl, { trim: 'EX', engine: '2.4L I4' })
+    )
+    const body = await response.json()
+
+    assert.equal(response.status, 200)
+    assert.equal(body.vehicle.resolved, false)
+    assert.equal(body.items[0].fitmentStatus, 'UNDETERMINED')
+    assert.equal(body.items[0].fitmentSource, null)
+    assert.equal(
+      calls.some((call) => call.href.includes('/check_compatibility')),
+      false
+    )
+    assert.equal(
+      new URL(
+        calls.find((call) => call.href.includes('/item_summary/search')).href
+      ).searchParams.get('compatibility_filter'),
+      null
+    )
+  })
+})
+
+test('fitment options come from the taxonomy API and stay cached', async () => {
+  const ebay = ebayFetch({
+    taxonomy: {
+      trims: ['EX', 'EX Sedan'],
+      engines: [ACCORD_ENGINE],
+      motorsOnly: true,
+    },
+  })
+  const fitmentOptions = createFitmentOptions({
+    fetchImpl: ebay.fetchImpl,
+    env: { EBAY_APP_ID: APP_ID, EBAY_CERT_ID: CERT_ID },
+  })
+  const app = createApp({
+    corsOrigins: [ALLOWED_ORIGIN],
+    searchParts: async () => [],
+    partsRateLimit: () => ({ allowed: true, retryAfterSeconds: 0 }),
+    fitmentOptions,
+    fitmentOptionsLimit: () => ({ allowed: true, retryAfterSeconds: 0 }),
+  })
+
+  await withServer(app, async (baseUrl) => {
+    const first = await fetch(
+      `${baseUrl}/api/fitment-options?year=2004&make=Honda&model=Accord&trim=EX`
+    )
+    const body = await first.json()
+    const text = JSON.stringify(body)
+
+    assert.equal(first.status, 200)
+    assert.equal(body.source, 'ebay')
+    assert.deepEqual(body.trims, ['EX', 'EX Sedan'])
+    assert.deepEqual(body.engines, [ACCORD_ENGINE])
+    assert.equal(text.includes(APP_ID), false)
+    assert.equal(text.includes(CERT_ID), false)
+    assert.equal(text.includes(TOKEN), false)
+    assert.equal(
+      ebay.calls.some((call) => call.href.includes('/category_tree/100/')),
+      true
+    )
+
+    const before = ebay.calls.filter((call) =>
+      call.href.includes('get_compatibility_property_values')
+    ).length
+    const second = await fetch(
+      `${baseUrl}/api/fitment-options?year=2004&make=Honda&model=Accord&trim=EX`
+    )
+    assert.equal(second.status, 200)
+    assert.equal(
+      ebay.calls.filter((call) =>
+        call.href.includes('get_compatibility_property_values')
+      ).length,
+      before
+    )
+
+    const outside = await fetch(
+      `${baseUrl}/api/fitment-options?year=2015&make=Ford&model=Mustang`
+    )
+    const outsideBody = await outside.json()
+    assert.equal(outside.status, 200)
+    assert.equal(outsideBody.launchPlatform, false)
+    assert.deepEqual(outsideBody.trims, [])
+  })
+})
+
+test('fitment options without credentials do not call eBay', async () => {
+  const calls = []
+  const app = createApp({
+    corsOrigins: [ALLOWED_ORIGIN],
+    searchParts: async () => [],
+    partsRateLimit: () => ({ allowed: true, retryAfterSeconds: 0 }),
+    fitmentOptions: createFitmentOptions({
+      env: {},
+      fetchImpl: async (url) => {
+        calls.push(String(url))
+        return jsonResponse({ access_token: TOKEN, expires_in: 7200 })
+      },
+    }),
+    fitmentOptionsLimit: () => ({ allowed: true, retryAfterSeconds: 0 }),
+  })
+
+  await withServer(app, async (baseUrl) => {
+    const response = await fetch(
+      `${baseUrl}/api/fitment-options?year=2004&make=Honda&model=Accord`
+    )
+    const text = await response.text()
+
+    assert.equal(response.status, 503)
+    assert.match(text, /not configured/)
+    assert.equal(text.includes(TOKEN), false)
+    assert.deepEqual(calls, [])
+  })
+})
+
 test('saved garage car prefers the newest complete build', () => {
   assert.equal(savedGarageCar(null), null)
   assert.deepEqual(
@@ -697,6 +925,27 @@ test('saved garage car prefers the newest complete build', () => {
         created_at: '2024-06-01T00:00:00.000Z',
       },
     ]),
-    { year: '2004', make: 'Honda', model: 'Accord' }
+    {
+      year: '2004',
+      make: 'Honda',
+      model: 'Accord',
+      trim: '',
+      bodyStyle: '',
+      engine: '',
+    }
+  )
+  assert.equal(
+    savedGarageCar([
+      {
+        year: '2004',
+        make: 'Honda',
+        model: 'Accord',
+        trim: 'EX',
+        body_style: 'Sedan',
+        engine: '2.4L I4',
+        created_at: '2024-06-01T00:00:00.000Z',
+      },
+    ]).engine,
+    '2.4L I4'
   )
 })

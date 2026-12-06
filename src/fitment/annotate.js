@@ -15,6 +15,7 @@ export function publicVehicle(vehicle) {
     model: vehicle.model || '',
     trim: vehicle.trim || null,
     bodyStyle: vehicle.bodyStyle || null,
+    engine: vehicle.engine || null,
     launchPlatform: Boolean(vehicle.launchPlatform),
     resolved: Boolean(vehicle.resolved),
     platform: vehicle.platformId || null,

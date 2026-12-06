@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react'
 import { supabase } from './supabaseClient'
+import {
+  isMissingVehicleSpecColumn,
+  vehicleSpecFromRow,
+} from './buildAdvice'
 
 export default function MemberProfile({ onBack }) {
   const [isEditing, setIsEditing] = useState(false)
@@ -194,18 +198,31 @@ export default function MemberProfile({ onBack }) {
         )
       }
 
-      const {
+      const buildColumns =
+        'id, user_id, year, make, model, goal, budget, notes, recommendations, is_public, created_at'
+      let {
         data: builds,
         error: buildsError,
       } = await supabase
         .from('Builds')
-        .select(
-          'id, user_id, year, make, model, goal, budget, notes, recommendations, is_public, created_at'
-        )
+        .select(`${buildColumns}, trim, body_style, engine`)
         .eq('user_id', user.id)
         .order('created_at', {
           ascending: false,
         })
+
+      if (buildsError && isMissingVehicleSpecColumn(buildsError)) {
+        ;({
+          data: builds,
+          error: buildsError,
+        } = await supabase
+          .from('Builds')
+          .select(buildColumns)
+          .eq('user_id', user.id)
+          .order('created_at', {
+            ascending: false,
+          }))
+      }
 
       if (buildsError) {
         console.error(
@@ -368,6 +385,7 @@ export default function MemberProfile({ onBack }) {
             year: build.year || '',
             make: build.make || '',
             model: build.model || '',
+            ...vehicleSpecFromRow(build, localMatch),
             goal: build.goal || '',
             budget: Number(
               build.budget || 0

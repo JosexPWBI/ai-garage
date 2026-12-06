@@ -19,7 +19,7 @@ export default defineConfig([
     },
   },
   {
-    files: ['server.js', 'src/ebayParts.js', 'test/**/*.js'],
+    files: ['server.js', 'src/ebayParts.js', 'src/ebayAuth.js', 'src/fitment/options.js', 'src/fitment/taxonomy.js', 'test/**/*.js'],
     languageOptions: {
       globals: globals.node,
     },

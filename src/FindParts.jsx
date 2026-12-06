@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { apiUrl } from './apiOrigin'
+import FitmentFields from './FitmentFields'
 import { supabase } from './supabaseClient'
 import { savedGarageCar } from './savedGarageCar'
 import {
@@ -45,7 +47,14 @@ function partsMeta(item) {
 function fitmentVehicleLine(vehicle) {
   if (!vehicle?.launchPlatform || !vehicle?.resolved) return ''
 
-  return [vehicle.year, vehicle.make, vehicle.model, vehicle.trim, vehicle.bodyStyle]
+  return [
+    vehicle.year,
+    vehicle.make,
+    vehicle.model,
+    vehicle.trim,
+    vehicle.bodyStyle,
+    vehicle.engine,
+  ]
     .filter((value) => typeof value === 'string' && value.trim())
     .join(' ')
 }
@@ -89,12 +98,21 @@ function PartPhoto({ src }) {
   )
 }
 
-export default function FindParts({ year = '', make = '', model = '', user = null }) {
+export default function FindParts({
+  year = '',
+  make = '',
+  model = '',
+  trim: trimProp = '',
+  bodyStyle: bodyProp = '',
+  engine: engineProp = '',
+  user = null,
+}) {
   const [storedCar, setStoredCar] = useState(() => savedGarageCar(readSavedBuilds()))
   const [carOverride, setCarOverride] = useState(null)
   const [partTerm, setPartTerm] = useState('')
   const [trim, setTrim] = useState('')
   const [bodyStyle, setBodyStyle] = useState('')
+  const [engine, setEngine] = useState('')
   const [partsLoading, setPartsLoading] = useState(false)
   const [partsError, setPartsError] = useState('')
   const [partsResults, setPartsResults] = useState(null)
@@ -103,6 +121,7 @@ export default function FindParts({ year = '', make = '', model = '', user = nul
   const [excludedCount, setExcludedCount] = useState(0)
   const [launchPlatform, setLaunchPlatform] = useState(false)
   const partsEditedRef = useRef(false)
+  const specsEditedRef = useRef(false)
   const formCar =
     year.trim() && make.trim() && model.trim()
       ? { year: year.trim(), make: make.trim(), model: model.trim() }
@@ -115,6 +134,16 @@ export default function FindParts({ year = '', make = '', model = '', user = nul
   const partsYear = activeCar.year
   const partsMake = activeCar.make
   const partsModel = activeCar.model
+  const prefillTrim = formCar ? trimProp : storedCar?.trim || ''
+  const prefillBody = formCar ? bodyProp : storedCar?.bodyStyle || ''
+  const prefillEngine = formCar ? engineProp : storedCar?.engine || ''
+
+  useEffect(() => {
+    if (specsEditedRef.current) return
+    setTrim(prefillTrim)
+    setBodyStyle(prefillBody)
+    setEngine(prefillEngine)
+  }, [prefillTrim, prefillBody, prefillEngine])
 
   useEffect(() => {
     if (!user) return
@@ -149,6 +178,11 @@ export default function FindParts({ year = '', make = '', model = '', user = nul
   function editCar(field) {
     return (event) => {
       partsEditedRef.current = true
+      specsEditedRef.current = true
+      if (field === 'year' || field === 'make' || field === 'model') {
+        setTrim('')
+        setEngine('')
+      }
       setCarOverride({
         year: partsYear,
         make: partsMake,
@@ -166,6 +200,7 @@ export default function FindParts({ year = '', make = '', model = '', user = nul
     const nextPart = partTerm.trim()
     const nextTrim = trim.trim()
     const nextBody = bodyStyle.trim()
+    const nextEngine = engine.trim()
 
     if (!nextYear || !nextMake || !nextModel || !nextPart) {
       setPartsError('Enter a year, make, model, and the part you need.')
@@ -188,8 +223,9 @@ export default function FindParts({ year = '', make = '', model = '', user = nul
       })
       if (nextTrim) params.set('trim', nextTrim)
       if (nextBody) params.set('bodyStyle', nextBody)
+      if (nextEngine) params.set('engine', nextEngine)
       const response = await fetch(
-        `https://ai-garage-api.onrender.com/api/parts-search?${params.toString()}`
+        apiUrl(`/api/parts-search?${params.toString()}`)
       )
 
       let data = null
@@ -254,7 +290,8 @@ export default function FindParts({ year = '', make = '', model = '', user = nul
         <h2>Find Parts</h2>
         <p className="form-intro">
           Search eBay for a part for this car. A fit badge appears only when
-          eBay confirms the listing. The year, make, and model start from the
+          eBay confirms the listing. Trim and engine lists use eBay's catalog
+          for the supported cars. The year, make, and model start from the
           build form, or from your newest saved garage car.
         </p>
       </div>
@@ -294,27 +331,26 @@ export default function FindParts({ year = '', make = '', model = '', user = nul
           />
         </label>
 
-        <label>
-          Trim
-          <input
-            type="text"
-            maxLength={40}
-            placeholder="EX (optional)"
-            value={trim}
-            onChange={(event) => setTrim(event.target.value)}
-          />
-        </label>
-
-        <label>
-          Body style
-          <input
-            type="text"
-            maxLength={40}
-            placeholder="Sedan (optional)"
-            value={bodyStyle}
-            onChange={(event) => setBodyStyle(event.target.value)}
-          />
-        </label>
+        <FitmentFields
+          year={partsYear}
+          make={partsMake}
+          model={partsModel}
+          trim={trim}
+          bodyStyle={bodyStyle}
+          engine={engine}
+          onTrimChange={(event) => {
+            specsEditedRef.current = true
+            setTrim(event.target.value)
+          }}
+          onBodyStyleChange={(event) => {
+            specsEditedRef.current = true
+            setBodyStyle(event.target.value)
+          }}
+          onEngineChange={(event) => {
+            specsEditedRef.current = true
+            setEngine(event.target.value)
+          }}
+        />
       </div>
 
       <label>

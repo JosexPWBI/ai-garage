@@ -11,7 +11,9 @@ import { parseAdvisorAdvice } from './parseAdvisorAdvice'
 import {
   adviceForInsert,
   isMissingAdviceColumn,
+  isMissingVehicleSpecColumn,
 } from './buildAdvice'
+import FitmentFields from './FitmentFields'
 import {
   countGuestUse,
   guestLimitMessage,
@@ -31,6 +33,9 @@ function App() {
   const [year, setYear] = useState('')
   const [make, setMake] = useState('')
   const [model, setModel] = useState('')
+  const [trim, setTrim] = useState('')
+  const [bodyStyle, setBodyStyle] = useState('')
+  const [engine, setEngine] = useState('')
   const [goal, setGoal] = useState('Daily Driver')
   const [horsepowerGoal, setHorsepowerGoal] = useState('')
   const [budget, setBudget] = useState('')
@@ -198,11 +203,17 @@ function App() {
       })
     )
 
+    const spec = {
+      trim: trim.trim(),
+      body_style: bodyStyle.trim(),
+      engine: engine.trim(),
+    }
     const buildData = {
       user_id: user.id,
       year: year.trim(),
       make: make.trim(),
       model: model.trim(),
+      ...spec,
       goal,
       budget: buildBudget,
       notes: notes.trim(),
@@ -211,29 +222,28 @@ function App() {
       is_public: false,
     }
     const savedAdvice = adviceForInsert(aiAdvice)
+    const insertBuild = (row) =>
+      supabase.from('Builds').insert(row).select().single()
 
+    let payload = savedAdvice
+      ? { ...buildData, ai_advice: savedAdvice }
+      : buildData
     let {
       data: savedBuild,
       error: saveError,
-    } = await supabase
-      .from('Builds')
-      .insert(
-        savedAdvice
-          ? { ...buildData, ai_advice: savedAdvice }
-          : buildData
-      )
-      .select()
-      .single()
+    } = await insertBuild(payload)
 
     if (saveError && savedAdvice && isMissingAdviceColumn(saveError)) {
-      ;({
-        data: savedBuild,
-        error: saveError,
-      } = await supabase
-        .from('Builds')
-        .insert(buildData)
-        .select()
-        .single())
+      payload = buildData
+      ;({ data: savedBuild, error: saveError } = await insertBuild(payload))
+    }
+
+    if (saveError && isMissingVehicleSpecColumn(saveError)) {
+      const withoutSpec = { ...payload }
+      delete withoutSpec.trim
+      delete withoutSpec.body_style
+      delete withoutSpec.engine
+      ;({ data: savedBuild, error: saveError } = await insertBuild(withoutSpec))
     }
 
     if (saveError) {
@@ -252,6 +262,9 @@ function App() {
       year: savedBuild.year,
       make: savedBuild.make,
       model: savedBuild.model,
+      trim: savedBuild.trim || spec.trim,
+      bodyStyle: savedBuild.body_style || spec.body_style,
+      engine: savedBuild.engine || spec.engine,
       goal: savedBuild.goal,
       budget: savedBuild.budget,
       notes: savedBuild.notes || '',
@@ -899,6 +912,18 @@ function App() {
                 }
               />
             </label>
+
+            <FitmentFields
+              year={year}
+              make={make}
+              model={model}
+              trim={trim}
+              bodyStyle={bodyStyle}
+              engine={engine}
+              onTrimChange={(event) => setTrim(event.target.value)}
+              onBodyStyleChange={(event) => setBodyStyle(event.target.value)}
+              onEngineChange={(event) => setEngine(event.target.value)}
+            />
           </div>
 
           <div className="build-options-grid">
@@ -1239,6 +1264,9 @@ function App() {
           year={year}
           make={make}
           model={model}
+          trim={trim}
+          bodyStyle={bodyStyle}
+          engine={engine}
           user={user}
         />
       </section>
