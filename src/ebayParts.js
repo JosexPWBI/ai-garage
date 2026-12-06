@@ -1,16 +1,32 @@
 // eBay Buy Browse API client for parts search.
 // Never log, return, or persist application keys or access tokens.
 
+import { annotateFitment } from './fitment/annotate.js'
+import {
+  createCheckBudget,
+  createCompatibilityCache,
+  createSemaFitmentProvider,
+} from './fitment/providers.js'
+import {
+  ebayCompatibilityFilter,
+  normalizeVehicle,
+  partsKeyword,
+} from './fitment/vehicles.js'
+
 const EBAY_TOKEN_URL = 'https://api.ebay.com/identity/v1/oauth2/token'
 const EBAY_BROWSE_SEARCH_URL =
   'https://api.ebay.com/buy/browse/v1/item_summary/search'
 const EBAY_SCOPE = 'https://api.ebay.com/oauth/api_scope'
 const EBAY_MARKETPLACE_ID = 'EBAY_US'
-// eBay Motors > Parts & Accessories. The compatibility filter needs a leaf
-// fitment category, which a free-text part does not map to cleanly, so
-// listings are keyword-scoped to this category instead.
+// eBay Motors > Parts & Accessories. compatibility_filter is sent on this
+// category for a resolved launch-platform vehicle. A free-text part still
+// does not choose a leaf category. If eBay rejects the filter or the
+// category, search falls back to keywords and fitment comes only from
+// check_compatibility.
 export const EBAY_PARTS_CATEGORY_ID = '6028'
 export const PARTS_RESULT_LIMIT = 16
+export const COMPATIBILITY_CHECKS_PER_SEARCH = 8
+export const COMPATIBILITY_CHECKS_PER_DAY = 2000
 const TOKEN_REFRESH_SKEW_MS = 120 * 1000
 
 export class PartsSearchError extends Error {
@@ -174,7 +190,17 @@ export function mapEbayItemSummaries(payload) {
   return items
 }
 
-async function readResults(response) {
+function cleanItemId(value) {
+  if (typeof value !== 'string') return null
+  const id = value.trim()
+  return /^v1\|\d+\|\d+$/.test(id) ? id : null
+}
+
+function compatibilityMatch(value) {
+  return value === 'EXACT' || value === 'POSSIBLE' ? value : null
+}
+
+async function readSearchRows(response) {
   if (!response) throw unavailable()
 
   if (response.status === 429) {
@@ -190,12 +216,32 @@ async function readResults(response) {
     throw unavailable()
   }
 
+  let payload
   try {
-    return mapEbayItemSummaries(await response.json())
+    payload = await response.json()
   } catch (error) {
     if (error instanceof PartsSearchError) throw error
     throw unavailable()
   }
+
+  const summaries = Array.isArray(payload?.itemSummaries)
+    ? payload.itemSummaries
+    : []
+  const rows = []
+
+  for (const summary of summaries) {
+    if (rows.length >= PARTS_RESULT_LIMIT) break
+    const item = mapEbayItem(summary)
+    if (!item) continue
+    rows.push({
+      item,
+      itemId: cleanItemId(summary?.itemId),
+      // Ordering hint only. EXACT is not treated as verified fitment.
+      compatibilityMatch: compatibilityMatch(summary?.compatibilityMatch),
+    })
+  }
+
+  return rows
 }
 
 export function createEbayPartsSearch({
@@ -206,6 +252,13 @@ export function createEbayPartsSearch({
 } = {}) {
   let cachedToken = null
   let categoryScoped = true
+  const cache = createCompatibilityCache({ now })
+  const budget = createCheckBudget({
+    now,
+    perSearch: COMPATIBILITY_CHECKS_PER_SEARCH,
+    perDay: COMPATIBILITY_CHECKS_PER_DAY,
+  })
+  const sema = createSemaFitmentProvider({ env })
 
   async function accessToken() {
     const timestamp = now()
@@ -290,29 +343,105 @@ export function createEbayPartsSearch({
     }
   }
 
-  return async function searchParts({ year, make, model, part }) {
-    const token = await accessToken()
-    const q = [year, make, model, part].join(' ').replace(/\s+/g, ' ').trim()
+  async function checkCompatibility(token, itemId, vehicle) {
+    const url = `https://api.ebay.com/buy/browse/v1/item/${encodeURIComponent(itemId)}/check_compatibility`
+    const compatibilityProperties = [
+      { name: 'Year', value: vehicle.year },
+      { name: 'Make', value: vehicle.make },
+      { name: 'Model', value: vehicle.model },
+    ]
+
+    if (vehicle.trim) {
+      compatibilityProperties.push({ name: 'Trim', value: vehicle.trim })
+    }
+
+    let response
+    try {
+      response = await fetchImpl(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          'X-EBAY-C-MARKETPLACE-ID': EBAY_MARKETPLACE_ID,
+        },
+        body: JSON.stringify({ compatibilityProperties }),
+      })
+    } catch {
+      return { status: 'UNDETERMINED', failed: true, cacheable: false }
+    }
+
+    if (!response?.ok) {
+      await discardBody(response)
+      return { status: 'UNDETERMINED', failed: true, cacheable: false }
+    }
+
+    try {
+      const payload = await response.json()
+      const status = payload?.compatibilityStatus
+      if (
+        status === 'COMPATIBLE' ||
+        status === 'NOT_COMPATIBLE' ||
+        status === 'UNDETERMINED'
+      ) {
+        return { status, failed: false, cacheable: true }
+      }
+    } catch {
+      return { status: 'UNDETERMINED', failed: true, cacheable: false }
+    }
+
+    return { status: 'UNDETERMINED', failed: false, cacheable: true }
+  }
+
+  async function searchListings(token, q, filter) {
     const baseParams = {
       q,
       limit: String(PARTS_RESULT_LIMIT),
     }
 
     if (categoryScoped) {
-      const scoped = await browse(token, {
+      const scopedParams = {
         ...baseParams,
         category_ids: EBAY_PARTS_CATEGORY_ID,
-      })
+      }
+      if (filter) scopedParams.compatibility_filter = filter
 
-      if (scoped?.status === 400) {
+      const scoped = await browse(token, scopedParams)
+      if (scoped?.status === 400 && filter) {
+        await discardBody(scoped)
+        const categoryOnly = await browse(token, {
+          ...baseParams,
+          category_ids: EBAY_PARTS_CATEGORY_ID,
+        })
+        if (categoryOnly?.status !== 400) return readSearchRows(categoryOnly)
+        categoryScoped = false
+        await discardBody(categoryOnly)
+      } else if (scoped?.status === 400) {
         categoryScoped = false
         await discardBody(scoped)
       } else {
-        return readResults(scoped)
+        return readSearchRows(scoped)
       }
     }
 
-    return readResults(await browse(token, baseParams))
+    return readSearchRows(await browse(token, baseParams))
+  }
+
+  return async function searchParts(query) {
+    const vehicle = normalizeVehicle(query)
+    const token = await accessToken()
+    const filter = ebayCompatibilityFilter(vehicle)
+    const rows = await searchListings(token, partsKeyword(query, vehicle), filter)
+
+    return annotateFitment({
+      vehicle,
+      rows,
+      part: query?.part || '',
+      cache,
+      budget,
+      providers: [sema],
+      checkCompatibility: ({ vehicle: fitmentVehicle, itemId }) =>
+        checkCompatibility(token, itemId, fitmentVehicle),
+    })
   }
 }
 

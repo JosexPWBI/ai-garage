@@ -16,5 +16,6 @@
 .vehicle-room .vehicle-room-heading { background: transparent; border: 0; padding: 0; text-align: left; }
 .vehicle-room .vehicle-room-heading button, .vehicle-room .vehicle-controls button { width: auto; }
 
+.concept-only-label { margin: 16px 0 0; color: #f0d48a; font-size: 13px; font-weight: 800; letter-spacing: 0.01em; }
 .vehicle-picker { display: block; margin-top: 20px; color: #eaf5fa; }
 .vehicle-picker select { display: block; margin-top: 8px; padding: 12px; width: min(100%, 400px); background: #102b35; color: #fff; border: 1px solid #6ce3cd; border-radius: 8px; }

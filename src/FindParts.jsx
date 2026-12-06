@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { supabase } from './supabaseClient'
 import { savedGarageCar } from './savedGarageCar'
+import {
+  FITMENT_LATER_NOTE,
+  presentItemFitment,
+} from './fitment/presentation.js'
 
 function readSavedBuilds() {
   try {
@@ -38,6 +42,33 @@ function partsMeta(item) {
     .join(' · ')
 }
 
+function fitmentVehicleLine(vehicle) {
+  if (!vehicle?.launchPlatform || !vehicle?.resolved) return ''
+
+  return [vehicle.year, vehicle.make, vehicle.model, vehicle.trim, vehicle.bodyStyle]
+    .filter((value) => typeof value === 'string' && value.trim())
+    .join(' ')
+}
+
+function FitmentMarks({ item, launchPlatform }) {
+  const presentation = presentItemFitment({
+    status: item?.fitmentStatus,
+    source: item?.fitmentSource,
+    launchPlatform,
+  })
+
+  return (
+    <>
+      {presentation.badge && (
+        <p className="parts-fit-badge">{presentation.badge}</p>
+      )}
+      {presentation.note && (
+        <p className="parts-fit-note">{presentation.note}</p>
+      )}
+    </>
+  )
+}
+
 function PartPhoto({ src }) {
   const [failed, setFailed] = useState(false)
 
@@ -62,9 +93,15 @@ export default function FindParts({ year = '', make = '', model = '', user = nul
   const [storedCar, setStoredCar] = useState(() => savedGarageCar(readSavedBuilds()))
   const [carOverride, setCarOverride] = useState(null)
   const [partTerm, setPartTerm] = useState('')
+  const [trim, setTrim] = useState('')
+  const [bodyStyle, setBodyStyle] = useState('')
   const [partsLoading, setPartsLoading] = useState(false)
   const [partsError, setPartsError] = useState('')
   const [partsResults, setPartsResults] = useState(null)
+  const [fitmentNotice, setFitmentNotice] = useState('')
+  const [fitmentVehicle, setFitmentVehicle] = useState('')
+  const [excludedCount, setExcludedCount] = useState(0)
+  const [launchPlatform, setLaunchPlatform] = useState(false)
   const partsEditedRef = useRef(false)
   const formCar =
     year.trim() && make.trim() && model.trim()
@@ -127,6 +164,8 @@ export default function FindParts({ year = '', make = '', model = '', user = nul
     const nextMake = partsMake.trim()
     const nextModel = partsModel.trim()
     const nextPart = partTerm.trim()
+    const nextTrim = trim.trim()
+    const nextBody = bodyStyle.trim()
 
     if (!nextYear || !nextMake || !nextModel || !nextPart) {
       setPartsError('Enter a year, make, model, and the part you need.')
@@ -135,6 +174,10 @@ export default function FindParts({ year = '', make = '', model = '', user = nul
 
     setPartsLoading(true)
     setPartsResults(null)
+    setFitmentNotice('')
+    setFitmentVehicle('')
+    setExcludedCount(0)
+    setLaunchPlatform(false)
 
     try {
       const params = new URLSearchParams({
@@ -143,6 +186,8 @@ export default function FindParts({ year = '', make = '', model = '', user = nul
         model: nextModel,
         part: nextPart,
       })
+      if (nextTrim) params.set('trim', nextTrim)
+      if (nextBody) params.set('bodyStyle', nextBody)
       const response = await fetch(
         `https://ai-garage-api.onrender.com/api/parts-search?${params.toString()}`
       )
@@ -163,7 +208,24 @@ export default function FindParts({ year = '', make = '', model = '', user = nul
         )
       }
 
-      setPartsResults(Array.isArray(data?.items) ? data.items : [])
+      const nextLaunch = data?.fitment?.launchPlatform === true
+      const notice =
+        data?.fitment?.notice === FITMENT_LATER_NOTE ? FITMENT_LATER_NOTE : ''
+      const excluded = Number(data?.fitment?.excluded)
+
+      setLaunchPlatform(nextLaunch)
+      setFitmentNotice(notice)
+      setFitmentVehicle(fitmentVehicleLine(data?.vehicle))
+      setExcludedCount(Number.isFinite(excluded) && excluded > 0 ? excluded : 0)
+      setPartsResults(
+        (Array.isArray(data?.items) ? data.items : []).filter((item) =>
+          presentItemFitment({
+            status: item?.fitmentStatus,
+            source: item?.fitmentSource,
+            launchPlatform: nextLaunch,
+          }).include
+        )
+      )
     } catch (error) {
       if (error instanceof TypeError) {
         setPartsError('Could not reach the parts search. Please try again.')
@@ -176,6 +238,10 @@ export default function FindParts({ year = '', make = '', model = '', user = nul
         )
       }
       setPartsResults(null)
+      setFitmentNotice('')
+      setFitmentVehicle('')
+      setExcludedCount(0)
+      setLaunchPlatform(false)
     } finally {
       setPartsLoading(false)
     }
@@ -187,9 +253,9 @@ export default function FindParts({ year = '', make = '', model = '', user = nul
         <p className="form-kicker">EBAY PARTS</p>
         <h2>Find Parts</h2>
         <p className="form-intro">
-          Search eBay for a part that fits this car. The year, make, and
-          model start from the build form, or from your newest saved garage
-          car.
+          Search eBay for a part for this car. A fit badge appears only when
+          eBay confirms the listing. The year, make, and model start from the
+          build form, or from your newest saved garage car.
         </p>
       </div>
 
@@ -225,6 +291,28 @@ export default function FindParts({ year = '', make = '', model = '', user = nul
             placeholder="Accord"
             value={partsModel}
             onChange={editCar('model')}
+          />
+        </label>
+
+        <label>
+          Trim
+          <input
+            type="text"
+            maxLength={40}
+            placeholder="EX (optional)"
+            value={trim}
+            onChange={(event) => setTrim(event.target.value)}
+          />
+        </label>
+
+        <label>
+          Body style
+          <input
+            type="text"
+            maxLength={40}
+            placeholder="Sedan (optional)"
+            value={bodyStyle}
+            onChange={(event) => setBodyStyle(event.target.value)}
           />
         </label>
       </div>
@@ -265,9 +353,23 @@ export default function FindParts({ year = '', make = '', model = '', user = nul
         </p>
       )}
 
+      {fitmentNotice && (
+        <p className="parts-fit-note" role="status">
+          {fitmentNotice}
+        </p>
+      )}
+
+      {fitmentVehicle && (
+        <p className="parts-fit-vehicle" role="status">
+          Fitment vehicle: {fitmentVehicle}
+        </p>
+      )}
+
       {partsResults && partsResults.length === 0 && (
         <p className="parts-empty" role="status">
-          No matching eBay listings for that part.
+          {excludedCount > 0
+            ? 'No listings passed eBay fitment for this car.'
+            : 'No matching eBay listings for that part.'}
         </p>
       )}
 
@@ -280,6 +382,7 @@ export default function FindParts({ year = '', make = '', model = '', user = nul
             >
               <PartPhoto src={item.imageUrl} />
               <div>
+                <FitmentMarks item={item} launchPlatform={launchPlatform} />
                 <h3>{item.title}</h3>
                 <p className="parts-price">{formatPartPrice(item.price)}</p>
                 {partsMeta(item) && (
