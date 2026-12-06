@@ -12,12 +12,22 @@ import {
   createGuestLimiter,
   guestLimitMessage,
 } from './src/guestAdviceLimit.js'
+import { PartsSearchError, searchEbayParts } from './src/ebayParts.js'
 
 dotenv.config({ quiet: true })
 
 export const ADVICE_MODEL = 'gpt-5.6-luna'
 const ADVICE_RATE_LIMIT = 10
 const ADVICE_RATE_WINDOW_MS = 10 * 60 * 1000
+export const DEFAULT_CORS_ORIGIN = 'https://ai-garage.onrender.com'
+export const PARTS_IP_LIMIT = 20
+export const PARTS_IP_WINDOW_MS = 60 * 60 * 1000
+export const PARTS_DAILY_LIMIT = 1500
+export const PARTS_DAILY_WINDOW_MS = 24 * 60 * 60 * 1000
+const PARTS_MAKE_MAX = 40
+const PARTS_MODEL_MAX = 60
+const PARTS_PART_MAX = 80
+const PARTS_TEXT = /^[A-Za-z0-9][A-Za-z0-9 .,&/'()+#"-]*$/
 const USER_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
@@ -160,6 +170,51 @@ async function createOpenAIAdvice(prompt) {
   return response
 }
 
+export function createPartsSearchLimiter({
+  now = () => Date.now(),
+  ipLimit = PARTS_IP_LIMIT,
+  ipWindowMs = PARTS_IP_WINDOW_MS,
+  dailyLimit = PARTS_DAILY_LIMIT,
+  dailyWindowMs = PARTS_DAILY_WINDOW_MS,
+} = {}) {
+  const perIp = createRateLimiter({
+    limit: ipLimit,
+    windowMs: ipWindowMs,
+    now,
+  })
+  const perDay = createRateLimiter({
+    limit: dailyLimit,
+    windowMs: dailyWindowMs,
+    now,
+  })
+
+  return function consume(ip) {
+    const ipResult = perIp(ip || 'unknown')
+    if (!ipResult.allowed) return ipResult
+    return perDay('ebay-parts-search')
+  }
+}
+
+function partsField(value, maxLength) {
+  if (typeof value !== 'string' || value.length > maxLength + 8) return ''
+
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > maxLength || !PARTS_TEXT.test(trimmed)) {
+    return ''
+  }
+
+  return trimmed
+}
+
+function partsYear(value) {
+  const year = partsField(value, 4)
+  if (!/^(19|20)\d{2}$/.test(year)) return ''
+
+  const number = Number(year)
+  if (number < 1900 || number > 2030) return ''
+  return year
+}
+
 function boundedText(value, maxLength) {
   if (typeof value !== 'string') {
     return ''
@@ -294,10 +349,14 @@ export function createApp({
     windowMs: ADVICE_RATE_WINDOW_MS,
   }),
   guestLimit = createGuestLimiter({ limit: GUEST_ADVICE_LIMIT }),
+  searchParts = searchEbayParts,
+  partsRateLimit = createPartsSearchLimiter(),
   trustProxy = process.env.RENDER === 'true',
 } = {}) {
   const app = express()
-  const allowedOrigins = new Set(corsOrigins)
+  const allowedOrigins = new Set(
+    corsOrigins.length > 0 ? corsOrigins : [DEFAULT_CORS_ORIGIN]
+  )
 
   if (trustProxy) {
     app.set('trust proxy', 1)
@@ -320,6 +379,56 @@ export function createApp({
 
   app.get('/api/health', (req, res) => {
     res.json({ status: 'ok' })
+  })
+
+  app.get('/api/parts-search', async (req, res) => {
+    try {
+      const year = partsYear(req.query?.year)
+      const make = partsField(req.query?.make, PARTS_MAKE_MAX)
+      const model = partsField(req.query?.model, PARTS_MODEL_MAX)
+      const part = partsField(req.query?.part, PARTS_PART_MAX)
+
+      if (!year || !make || !model || !part) {
+        return res.status(400).json({
+          error: 'Enter a vehicle year, make, model, and part to search.',
+        })
+      }
+
+      const limitResult = partsRateLimit(req.ip || 'unknown')
+
+      if (!limitResult.allowed) {
+        res.set('Retry-After', String(limitResult.retryAfterSeconds))
+        return res.status(429).json({
+          error: 'Too many parts searches. Please wait and try again.',
+        })
+      }
+
+      const items = await searchParts({ year, make, model, part })
+
+      if (!Array.isArray(items)) {
+        return res.status(502).json({
+          error: 'eBay parts search is temporarily unavailable.',
+        })
+      }
+
+      return res.json({ items })
+    } catch (error) {
+      if (error instanceof PartsSearchError) {
+        console.error(
+          error.statusCode === 503
+            ? 'eBay parts search is not configured.'
+            : 'eBay parts search failed.'
+        )
+        return res.status(error.statusCode).json({
+          error: error.message,
+        })
+      }
+
+      console.error('eBay parts search failed.')
+      return res.status(500).json({
+        error: 'Unable to search eBay for parts.',
+      })
+    }
   })
 
   app.post('/api/garage-advice', async (req, res) => {

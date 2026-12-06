@@ -17,6 +17,7 @@ import {
   guestLimitMessage,
   guestUsesLeft,
 } from './guestAdviceLimit'
+import FindParts from './FindParts'
 
 // Capture only recovery state before the auth client consumes the URL fragment.
 const recoveryParams = new URLSearchParams(window.location.hash.slice(1))
@@ -1229,6 +1230,13 @@ function App() {
             </div>
           )}
         </div>
+
+        <FindParts
+          year={year}
+          make={make}
+          model={model}
+          user={user}
+        />
       </section>
     </main>
   )
