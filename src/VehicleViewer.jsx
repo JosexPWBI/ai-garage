@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import '@google/model-viewer'
 import './VehicleViewer.css'
+import { CONCEPT_ONLY_LABEL } from './fitment/presentation'
 
 // U.S. 2007 Accord sedan availability: Honda 2007 full-line brochure, p.14.
 // Code/name mapping: AutomotiveTouchup and Sherwin-Williams 2007 import color book.
@@ -99,6 +100,7 @@ function ModelPreview({ onBack, vehicle, onSelect }) {
           {vehicles.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       </label>
+      <p className="concept-only-label">{CONCEPT_ONLY_LABEL}</p>
       <section className="vehicle-stage" aria-label="Interactive vehicle preview">
         <model-viewer key={attempt} ref={viewer}
           src={vehicle.src}

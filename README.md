@@ -27,12 +27,22 @@ Build notes from the form are sent with the advice request, capped at 2,000 char
 | `EBAY_APP_ID` | Yes | eBay production client ID. Used only to mint a client-credentials token. |
 | `EBAY_CERT_ID` | Yes | eBay production client secret. Used only to mint that token. |
 | `EBAY_DEV_ID` | No | May be set for the eBay developer account. Parts search does not read it. |
+| `SEMA_API_KEY` | No | Reserved for the SEMA Data API v2 (ACES/PIES) fitment provider. Leave empty. The stub does nothing unless this is set, and even then it does not call SEMA. |
+| `SEMA_API_BASE_URL` | No | Reserved base URL for a future SEMA Data API v2 client. Leave empty. The stub does not read it. |
 
 These are set on the API service. Do not commit the values. If `EBAY_APP_ID` or `EBAY_CERT_ID` is missing, the route returns 503.
 
-Query parameters are `year`, `make`, `model`, and `part`. Each value is length-limited. The API requests an application token (`scope` `https://api.ebay.com/oauth/api_scope`), keeps that token in memory, and refreshes it shortly before `expires_in`. Search uses marketplace `EBAY_US` and a keyword built from the year, make, model, and part, scoped to eBay Motors parts and accessories when that category is accepted. A free-text part does not map to one fitment leaf category, so the compatibility filter is not sent. The response is a short list of title, price, condition, image, item URL, seller, and shipping.
+Query parameters are `year`, `make`, `model`, and `part`, plus optional `trim` and `bodyStyle`. Each value is length-limited. The API requests an application token (`scope` `https://api.ebay.com/oauth/api_scope`), keeps that token in memory, and refreshes it shortly before `expires_in`. Credentials are read from the environment only and are never logged or returned.
 
-Each IP can search 20 times per hour. The process also stops at 1,500 searches per day. Both counters are in memory and reset when the process restarts. On Render the API trusts one proxy hop, same as guest advice, so the limit follows the visitor.
+Search uses marketplace `EBAY_US` and a keyword built from the vehicle and the part, scoped to eBay Motors parts and accessories (category `6028`) when that category is accepted. Launch platforms are Honda Accord, Honda Civic, Mazda MX-5 Miata, Toyota 86 / GR86 / Scion FR-S / Subaru BRZ, Subaru WRX, and Nissan Z (350Z, 370Z, and the 2023-on Z). The year, make, and model are normalized to those catalog names, and a known trim or body style is kept when the text gives one.
+
+For a resolved launch-platform vehicle, search sends `compatibility_filter` as `Year`, `Make`, `Model`, and `Trim` when a trim is known. Each returned listing is then checked with `POST /buy/browse/v1/item/{item_id}/check_compatibility`. The badge `Fits your car (eBay fitment)` is shown only when that call returns `COMPATIBLE`. `NOT_COMPATIBLE` listings are dropped. `UNDETERMINED`, a failed call, an unrecognized status, or a vehicle that matches a launch family but not one catalog identity (for example a 2009 Nissan Z) stay in the results with `Needs manual fitment verification` and no badge. Fitment is never inferred from a listing title or from an LLM. `compatibilityMatch` on the search response is used only to decide which listings to check first.
+
+Vehicles outside the launch platforms still search. They get no fit badge, and the response notice is `Verified fitment coming later.`
+
+eBay call budget stays inside the existing search limits: 20 searches per IP per hour and 1,500 searches per process per day. Compatibility checks are cached in memory for six hours (at most 400 entries) and capped at 8 calls per search and 2,000 calls per process per day. Listings past the cap are `UNDETERMINED`. If eBay rejects the compatibility filter, search retries the parts category without it, and then keywords only. The category is disabled for the process only when a request without the filter is rejected. On Render the API trusts one proxy hop, same as guest advice, so the limit follows the visitor.
+
+SEMA is a second fitment provider behind the same interface. It is disabled unless `SEMA_API_KEY` is set. The implementation is a stub for the SEMA Data API v2 (ACES/PIES) and does not make a request. A SEMA result cannot add the eBay fit badge or drop a listing.
 
 ## Saved advisor text
 

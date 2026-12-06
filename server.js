@@ -215,6 +215,15 @@ function partsYear(value) {
   return year
 }
 
+function optionalPartsField(value, maxLength) {
+  if (value == null || value === '') return { ok: true, value: '' }
+  if (typeof value !== 'string') return { ok: false, value: '' }
+
+  const cleaned = partsField(value, maxLength)
+  if (!cleaned) return { ok: false, value: '' }
+  return { ok: true, value: cleaned }
+}
+
 function boundedText(value, maxLength) {
   if (typeof value !== 'string') {
     return ''
@@ -387,8 +396,10 @@ export function createApp({
       const make = partsField(req.query?.make, PARTS_MAKE_MAX)
       const model = partsField(req.query?.model, PARTS_MODEL_MAX)
       const part = partsField(req.query?.part, PARTS_PART_MAX)
+      const trim = optionalPartsField(req.query?.trim, PARTS_MAKE_MAX)
+      const bodyStyle = optionalPartsField(req.query?.bodyStyle, PARTS_MAKE_MAX)
 
-      if (!year || !make || !model || !part) {
+      if (!year || !make || !model || !part || !trim.ok || !bodyStyle.ok) {
         return res.status(400).json({
           error: 'Enter a vehicle year, make, model, and part to search.',
         })
@@ -403,7 +414,15 @@ export function createApp({
         })
       }
 
-      const items = await searchParts({ year, make, model, part })
+      const result = await searchParts({
+        year,
+        make,
+        model,
+        part,
+        trim: trim.value,
+        bodyStyle: bodyStyle.value,
+      })
+      const items = Array.isArray(result) ? result : result?.items
 
       if (!Array.isArray(items)) {
         return res.status(502).json({
@@ -411,7 +430,11 @@ export function createApp({
         })
       }
 
-      return res.json({ items })
+      return res.json({
+        items,
+        fitment: Array.isArray(result) ? null : result?.fitment ?? null,
+        vehicle: Array.isArray(result) ? null : result?.vehicle ?? null,
+      })
     } catch (error) {
       if (error instanceof PartsSearchError) {
         console.error(

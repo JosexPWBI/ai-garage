@@ -1423,6 +1423,38 @@ input[type="file"]::file-selector-button:hover {
   font-size: 14px;
 }
 
+.parts-fit-badge {
+  display: inline-block;
+  margin: 0 0 8px;
+  padding: 4px 8px;
+  border: 1px solid rgba(183, 255, 106, 0.7);
+  border-radius: 999px;
+  background: rgba(183, 255, 106, 0.15);
+  color: #b7ff6a;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.parts-fit-note,
+.parts-fit-vehicle,
+.concept-only-label {
+  margin: 0 0 8px;
+  color: #f0d48a;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.parts-fit-vehicle,
+.parts-card .parts-fit-note {
+  margin-top: 16px;
+}
+
+.parts-result .parts-fit-note,
+.parts-result .parts-fit-badge {
+  margin-top: 0;
+}
+
 @media (max-width: 700px) {
   .parts-result {
     grid-template-columns: 1fr;

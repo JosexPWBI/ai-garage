@@ -18,6 +18,7 @@ import {
   guestUsesLeft,
 } from './guestAdviceLimit'
 import FindParts from './FindParts'
+import { CONCEPT_ONLY_LABEL } from './fitment/presentation'
 
 // Capture only recovery state before the auth client consumes the URL fragment.
 const recoveryParams = new URLSearchParams(window.location.hash.slice(1))
@@ -1133,6 +1134,9 @@ function App() {
                                                 alt={`${upgrade.title} reference`}
                                                 className="upgrade-photo-img"
                                               />
+                                              <p className="concept-only-label">
+                                                {CONCEPT_ONLY_LABEL}
+                                              </p>
                                               <button
                                                 type="button"
                                                 className="remove-photo-btn"
