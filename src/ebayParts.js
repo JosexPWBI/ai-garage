@@ -1,26 +1,34 @@
 // eBay Buy Browse API client for parts search.
 // Never log, return, or persist application keys or access tokens.
 
+import {
+  PartsSearchError,
+  createEbayAccessToken,
+  discardBody,
+  partsUnavailable,
+} from './ebayAuth.js'
 import { annotateFitment } from './fitment/annotate.js'
 import {
   createCheckBudget,
   createCompatibilityCache,
   createSemaFitmentProvider,
 } from './fitment/providers.js'
+import { createTaxonomyCatalog } from './fitment/taxonomy.js'
 import {
+  compatibilityPropertyList,
+  confirmFitmentSelection,
   ebayCompatibilityFilter,
   normalizeVehicle,
   partsKeyword,
 } from './fitment/vehicles.js'
 
-const EBAY_TOKEN_URL = 'https://api.ebay.com/identity/v1/oauth2/token'
 const EBAY_BROWSE_SEARCH_URL =
   'https://api.ebay.com/buy/browse/v1/item_summary/search'
-const EBAY_SCOPE = 'https://api.ebay.com/oauth/api_scope'
 const EBAY_MARKETPLACE_ID = 'EBAY_US'
 // eBay Motors > Parts & Accessories. compatibility_filter is sent on this
-// category for a resolved launch-platform vehicle. A free-text part still
-// does not choose a leaf category. If eBay rejects the filter or the
+// category for a resolved launch-platform vehicle. Trim and Engine are
+// included only when they match eBay's taxonomy strings. A free-text part
+// still does not choose a leaf category. If eBay rejects the filter or the
 // category, search falls back to keywords and fitment comes only from
 // check_compatibility.
 export const EBAY_PARTS_CATEGORY_ID = '6028'
@@ -29,41 +37,7 @@ export const COMPATIBILITY_CHECKS_PER_SEARCH = 8
 export const COMPATIBILITY_CHECKS_PER_DAY = 2000
 const TOKEN_REFRESH_SKEW_MS = 120 * 1000
 
-export class PartsSearchError extends Error {
-  constructor(message, statusCode) {
-    super(message)
-    this.name = 'PartsSearchError'
-    this.statusCode = statusCode
-  }
-}
-
-function notConfigured() {
-  return new PartsSearchError('eBay parts search is not configured.', 503)
-}
-
-function unavailable() {
-  return new PartsSearchError(
-    'eBay parts search is temporarily unavailable.',
-    502
-  )
-}
-
-async function discardBody(response) {
-  if (!response) return
-
-  try {
-    if (typeof response.arrayBuffer === 'function') {
-      await response.arrayBuffer()
-      return
-    }
-
-    if (typeof response.text === 'function') {
-      await response.text()
-    }
-  } catch {
-    // Error bodies can echo request details. They are never logged.
-  }
-}
+export { PartsSearchError } from './ebayAuth.js'
 
 function cleanLabel(value, maxLength) {
   if (typeof value !== 'string') return null
@@ -201,7 +175,7 @@ function compatibilityMatch(value) {
 }
 
 async function readSearchRows(response) {
-  if (!response) throw unavailable()
+  if (!response) throw partsUnavailable()
 
   if (response.status === 429) {
     await discardBody(response)
@@ -213,7 +187,7 @@ async function readSearchRows(response) {
 
   if (!response.ok) {
     await discardBody(response)
-    throw unavailable()
+    throw partsUnavailable()
   }
 
   let payload
@@ -221,7 +195,7 @@ async function readSearchRows(response) {
     payload = await response.json()
   } catch (error) {
     if (error instanceof PartsSearchError) throw error
-    throw unavailable()
+    throw partsUnavailable()
   }
 
   const summaries = Array.isArray(payload?.itemSummaries)
@@ -250,8 +224,9 @@ export function createEbayPartsSearch({
   now = () => Date.now(),
   tokenSkewMs = TOKEN_REFRESH_SKEW_MS,
 } = {}) {
-  let cachedToken = null
   let categoryScoped = true
+  const accessToken = createEbayAccessToken({ fetchImpl, env, now, tokenSkewMs })
+  const taxonomy = createTaxonomyCatalog({ fetchImpl, now, env })
   const cache = createCompatibilityCache({ now })
   const budget = createCheckBudget({
     now,
@@ -259,70 +234,6 @@ export function createEbayPartsSearch({
     perDay: COMPATIBILITY_CHECKS_PER_DAY,
   })
   const sema = createSemaFitmentProvider({ env })
-
-  async function accessToken() {
-    const timestamp = now()
-
-    if (cachedToken && timestamp < cachedToken.expiresAt - tokenSkewMs) {
-      return cachedToken.token
-    }
-
-    const appId = typeof env.EBAY_APP_ID === 'string' ? env.EBAY_APP_ID.trim() : ''
-    const certId =
-      typeof env.EBAY_CERT_ID === 'string' ? env.EBAY_CERT_ID.trim() : ''
-
-    if (!appId || !certId) {
-      throw notConfigured()
-    }
-
-    let response
-    try {
-      response = await fetchImpl(EBAY_TOKEN_URL, {
-        method: 'POST',
-        headers: {
-          Authorization: `Basic ${Buffer.from(`${appId}:${certId}`).toString('base64')}`,
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: new URLSearchParams({
-          grant_type: 'client_credentials',
-          scope: EBAY_SCOPE,
-        }),
-      })
-    } catch {
-      throw unavailable()
-    }
-
-    if (!response?.ok) {
-      const status = response?.status
-      await discardBody(response)
-      if (status === 401 || status === 403) throw notConfigured()
-      throw unavailable()
-    }
-
-    let payload
-    try {
-      payload = await response.json()
-    } catch {
-      throw unavailable()
-    }
-
-    const token = payload?.access_token
-    const expiresIn = Number(payload?.expires_in)
-    if (
-      typeof token !== 'string' ||
-      token.length < 8 ||
-      !Number.isFinite(expiresIn) ||
-      expiresIn <= 0
-    ) {
-      throw unavailable()
-    }
-
-    cachedToken = {
-      token,
-      expiresAt: timestamp + expiresIn * 1000,
-    }
-    return token
-  }
 
   async function browse(token, params) {
     const url = new URL(EBAY_BROWSE_SEARCH_URL)
@@ -339,20 +250,15 @@ export function createEbayPartsSearch({
         },
       })
     } catch {
-      throw unavailable()
+      throw partsUnavailable()
     }
   }
 
   async function checkCompatibility(token, itemId, vehicle) {
     const url = `https://api.ebay.com/buy/browse/v1/item/${encodeURIComponent(itemId)}/check_compatibility`
-    const compatibilityProperties = [
-      { name: 'Year', value: vehicle.year },
-      { name: 'Make', value: vehicle.make },
-      { name: 'Model', value: vehicle.model },
-    ]
-
-    if (vehicle.trim) {
-      compatibilityProperties.push({ name: 'Trim', value: vehicle.trim })
+    const compatibilityProperties = compatibilityPropertyList(vehicle)
+    if (!compatibilityProperties) {
+      return { status: 'UNDETERMINED', failed: true, cacheable: false }
     }
 
     let response
@@ -427,8 +333,19 @@ export function createEbayPartsSearch({
   }
 
   return async function searchParts(query) {
-    const vehicle = normalizeVehicle(query)
+    const normalized = normalizeVehicle(query)
     const token = await accessToken()
+    let vehicle = normalized
+    if (normalized.launchPlatform && normalized.resolved) {
+      const         catalog = await taxonomy.vehicleCatalog(token, {
+          year: normalized.year,
+          make: normalized.make,
+          model: normalized.model,
+          trim: normalized.trim || '',
+          bodyStyle: normalized.bodyStyle || '',
+        })
+      vehicle = confirmFitmentSelection(normalized, catalog)
+    }
     const filter = ebayCompatibilityFilter(vehicle)
     const rows = await searchListings(token, partsKeyword(query, vehicle), filter)
 

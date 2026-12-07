@@ -20,7 +20,10 @@ import {
 import {
   CANONICAL_MODELS,
   LAUNCH_PLATFORMS,
+  confirmFitmentSelection,
   ebayCompatibilityFilter,
+  launchSpecChoices,
+  matchCatalogTrim,
   normalizeVehicle,
   partsKeyword,
 } from '../src/fitment/vehicles.js'
@@ -158,7 +161,7 @@ test('ambiguous platform text does not pick a catalog identity', () => {
   }
 })
 
-test('the eBay compatibility filter uses Year, Make, Model, and known Trim', () => {
+test('the eBay compatibility filter uses Year, Make, Model, Trim, and Engine', () => {
   const accord = normalizeVehicle({ year: '2004', make: 'Honda', model: 'Accord' })
   assert.equal(
     ebayCompatibilityFilter(accord),
@@ -174,6 +177,164 @@ test('the eBay compatibility filter uses Year, Make, Model, and known Trim', () 
     partsKeyword({ part: 'front brake rotors' }, ex),
     '2004 Honda Accord EX front brake rotors'
   )
+
+  const engine = '2.4L 2354CC 144Cu. In. l4 GAS DOHC Naturally Aspirated'
+  const confirmed = confirmFitmentSelection(
+    normalizeVehicle({
+      year: '2004',
+      make: 'Honda',
+      model: 'Accord',
+      trim: 'ex',
+      bodyStyle: 'Sedan',
+      engine: engine.toLowerCase(),
+    }),
+    {
+      trims: ['LX', 'EX'],
+      engines: [engine],
+      bodyStyles: ['Sedan', 'Coupe'],
+      names: {
+        year: 'Year',
+        make: 'Make',
+        model: 'Model',
+        trim: 'Trim',
+        engine: 'Engine',
+        body: 'Body',
+      },
+    }
+  )
+  assert.equal(confirmed.engine, engine)
+  assert.equal(confirmed.trim, 'EX')
+  assert.equal(confirmed.bodyStyle, 'Sedan')
+  assert.equal(
+    ebayCompatibilityFilter(confirmed),
+    `Year:2004;Make:Honda;Model:Accord;Trim:EX;Engine:${engine};Body:Sedan`
+  )
+  assert.equal(partsKeyword({ part: 'front brake rotors' }, confirmed).includes(engine), false)
+})
+
+const ACCORD_TRIMS = [
+  'DX Sedan 4-Door',
+  'EX Coupe 2-Door',
+  'EX Sedan 4-Door',
+  'LX Coupe 2-Door',
+  'LX Sedan 4-Door',
+]
+
+test('eBay trim strings combine trim and body style', () => {
+  assert.equal(matchCatalogTrim(ACCORD_TRIMS, 'EX', 'Sedan'), 'EX Sedan 4-Door')
+  assert.equal(matchCatalogTrim(ACCORD_TRIMS, 'EX', 'Coupe'), 'EX Coupe 2-Door')
+  assert.equal(matchCatalogTrim(ACCORD_TRIMS, 'EX Sedan 4-Door', 'Sedan'), 'EX Sedan 4-Door')
+  assert.equal(matchCatalogTrim(ACCORD_TRIMS, 'EX'), null)
+  assert.equal(matchCatalogTrim(ACCORD_TRIMS, 'EX Sedan 4-Door', 'Coupe'), null)
+
+  const engine = '2.4L 2354CC 144Cu. In. l4 GAS DOHC Naturally Aspirated'
+  const confirmed = confirmFitmentSelection(
+    normalizeVehicle({
+      year: '2004',
+      make: 'Honda',
+      model: 'Accord',
+      trim: 'EX',
+      bodyStyle: 'Sedan',
+      engine,
+    }),
+    {
+      trims: ACCORD_TRIMS,
+      engines: [engine, '3.0L 2997CC V6 GAS SOHC Naturally Aspirated'],
+      bodyStyles: null,
+      names: { year: 'Year', make: 'Make', model: 'Model', trim: 'Trim', engine: 'Engine' },
+    }
+  )
+  assert.equal(confirmed.resolved, true)
+  assert.equal(confirmed.trim, 'EX Sedan 4-Door')
+  assert.equal(confirmed.engine, engine)
+  assert.equal(
+    ebayCompatibilityFilter(confirmed),
+    `Year:2004;Make:Honda;Model:Accord;Trim:EX Sedan 4-Door;Engine:${engine}`
+  )
+})
+
+test('an engine that is not in the eBay list is omitted and the check still runs', () => {
+  const checked = confirmFitmentSelection(
+    normalizeVehicle({
+      year: '2004',
+      make: 'Honda',
+      model: 'Accord',
+      trim: 'EX',
+      engine: '2.4L I4',
+    }),
+    {
+      trims: ['EX', 'LX'],
+      engines: ['3.0L 2998CC V6 GAS SOHC Naturally Aspirated'],
+      bodyStyles: null,
+      names: { year: 'Year', make: 'Make', model: 'Model', trim: 'Trim', engine: 'Engine' },
+    }
+  )
+
+  assert.equal(checked.resolved, true)
+  assert.equal(checked.engine, null)
+  assert.equal(checked.trim, 'EX')
+  assert.equal(
+    ebayCompatibilityFilter(checked),
+    'Year:2004;Make:Honda;Model:Accord;Trim:EX'
+  )
+})
+
+test('a trim eBay does not list is not sent, and a parsed trim can be dropped', () => {
+  const explicit = confirmFitmentSelection(
+    normalizeVehicle({
+      year: '2004',
+      make: 'Honda',
+      model: 'Accord',
+      trim: 'Not A Trim',
+    }),
+    {
+      trims: ['EX'],
+      engines: [],
+      names: { trim: 'Trim', engine: 'Engine' },
+    }
+  )
+  assert.equal(explicit.resolved, true)
+  assert.equal(explicit.trim, null)
+  assert.equal(ebayCompatibilityFilter(explicit), 'Year:2004;Make:Honda;Model:Accord')
+
+  const parsed = confirmFitmentSelection(
+    normalizeVehicle({ year: '2004', make: 'Honda', model: 'Accord EX' }),
+    {
+      trims: ['LX'],
+      engines: [],
+      names: { year: 'Year', make: 'Make', model: 'Model', trim: 'Trim', engine: 'Engine' },
+    }
+  )
+  assert.equal(parsed.resolved, true)
+  assert.equal(parsed.trim, null)
+  assert.equal(ebayCompatibilityFilter(parsed), 'Year:2004;Make:Honda;Model:Accord')
+})
+
+test('a failed taxonomy lookup checks Year, Make, and Model only', () => {
+  const vehicle = confirmFitmentSelection(
+    normalizeVehicle({
+      year: '2004',
+      make: 'Honda',
+      model: 'Accord',
+      trim: 'EX',
+      bodyStyle: 'Sedan',
+      engine: '2.4L I4',
+    }),
+    null
+  )
+  assert.equal(vehicle.resolved, true)
+  assert.equal(vehicle.trim, 'EX')
+  assert.equal(vehicle.engine, null)
+  assert.equal(
+    ebayCompatibilityFilter(vehicle),
+    'Year:2004;Make:Honda;Model:Accord'
+  )
+
+  const choices = launchSpecChoices(
+    normalizeVehicle({ year: '2004', make: 'Honda', model: 'Accord' })
+  )
+  assert.equal(choices.trims.includes('EX'), true)
+  assert.equal(choices.bodyStyles.includes('Sedan'), true)
 })
 
 test('badge text follows the compatibility state and fails closed', () => {
@@ -378,6 +539,11 @@ test('compatibility checks are cached and capped per search', async () => {
   assert.equal(
     compatibilityCacheKey(accord(), 'v1|1|0').includes('Honda'),
     true
+  )
+  const withEngine = { ...accord(), engine: '2.4L I4' }
+  assert.notEqual(
+    compatibilityCacheKey(withEngine, 'v1|1|0'),
+    compatibilityCacheKey({ ...withEngine, engine: '3.0L V6' }, 'v1|1|0')
   )
 })
 

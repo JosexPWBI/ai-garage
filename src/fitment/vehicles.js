@@ -389,6 +389,9 @@ function outside(year, make, model) {
     model,
     trim: null,
     bodyStyle: null,
+    engine: null,
+    trimSource: null,
+    trimUnverified: false,
     launchPlatform: false,
     resolved: false,
     ambiguous: false,
@@ -404,11 +407,45 @@ function unresolved(year, make, model, family) {
     model,
     trim: null,
     bodyStyle: null,
+    engine: null,
+    trimSource: null,
+    trimUnverified: false,
     launchPlatform: true,
     resolved: false,
     ambiguous: true,
     platformId: null,
     family,
+  }
+}
+
+function uniqueCanonicals(entries) {
+  const seen = new Set()
+  const values = []
+  for (const entry of entries) {
+    if (!entry?.canonical || seen.has(entry.canonical)) continue
+    seen.add(entry.canonical)
+    values.push(entry.canonical)
+  }
+  return values
+}
+
+export function bodyStyleOptions(rule) {
+  return uniqueCanonicals([...BODY_STYLES, ...(rule?.bodies || [])])
+}
+
+export function trimOptions(rule) {
+  return uniqueCanonicals(rule?.trims || [])
+}
+
+export const COMMON_BODY_STYLES = bodyStyleOptions(null)
+
+export function launchSpecChoices(vehicle) {
+  if (!vehicle?.launchPlatform || !vehicle.resolved || !vehicle.family) return null
+  const rule = RULES.find((entry) => entry.family === vehicle.family)
+  if (!rule) return null
+  return {
+    trims: trimOptions(rule),
+    bodyStyles: bodyStyleOptions(rule),
   }
 }
 
@@ -436,12 +473,14 @@ export function normalizeVehicle({
   model,
   trim = '',
   bodyStyle = '',
+  engine = '',
 } = {}) {
   const cleanYearText = cleanYear(year)
   const makeText = cleanDisplay(make)
   const modelText = cleanDisplay(model)
   const trimText = cleanDisplay(trim)
   const bodyText = cleanDisplay(bodyStyle)
+  const engineText = cleanDisplay(engine)
 
   if (!cleanYearText) return outside('', makeText, modelText)
 
@@ -491,24 +530,45 @@ export function normalizeVehicle({
 
   let nextTrim = trimMatches[0]?.canonical || null
   let nextBody = bodyMatches[0]?.canonical || null
+  let trimSource = nextTrim ? 'parsed' : null
+  let trimUnverified = false
+  let bodyUnverified = false
   let ambiguous =
     trimMatches.length > 1 || bodyMatches.length > 1 || leftover.length > 0
 
   if (trimText) {
     const explicit = exactEntry(matched.rule.trims, trimText)
-    if (!explicit || (nextTrim && nextTrim !== explicit.canonical)) {
+    if (explicit) {
+      if (nextTrim && nextTrim !== explicit.canonical) {
+        ambiguous = true
+      } else {
+        nextTrim = explicit.canonical
+        trimSource = 'explicit'
+        trimUnverified = false
+      }
+    } else if (nextTrim) {
       ambiguous = true
     } else {
-      nextTrim = explicit.canonical
+      nextTrim = trimText
+      trimSource = 'explicit'
+      trimUnverified = true
     }
   }
 
   if (bodyText) {
     const explicit = exactEntry(bodies, bodyText)
-    if (!explicit || (nextBody && nextBody !== explicit.canonical)) {
+    if (explicit) {
+      if (nextBody && nextBody !== explicit.canonical) {
+        ambiguous = true
+      } else {
+        nextBody = explicit.canonical
+        bodyUnverified = false
+      }
+    } else if (nextBody) {
       ambiguous = true
     } else {
-      nextBody = explicit.canonical
+      nextBody = bodyText
+      bodyUnverified = true
     }
   }
 
@@ -527,6 +587,10 @@ export function normalizeVehicle({
     model: resolvedIdentity.identity.model,
     trim: nextTrim,
     bodyStyle: nextBody,
+    engine: engineText || null,
+    trimSource,
+    trimUnverified,
+    bodyUnverified,
     launchPlatform: true,
     resolved: true,
     ambiguous: false,
@@ -535,26 +599,183 @@ export function normalizeVehicle({
   }
 }
 
-export function ebayCompatibilityFilter(vehicle) {
+export const DEFAULT_COMPATIBILITY_NAMES = {
+  year: 'Year',
+  make: 'Make',
+  model: 'Model',
+  trim: 'Trim',
+  engine: 'Engine',
+}
+
+function catalogKey(value) {
+  return normalizeKey(value)
+}
+
+export function exactCatalogValue(list, text) {
+  if (!text || !Array.isArray(list) || list.length === 0) return null
+  const exact = list.find((value) => value === text)
+  if (exact) return exact
+
+  const key = catalogKey(text)
+  if (!key) return null
+  const matches = list.filter((value) => catalogKey(value) === key)
+  return matches.length === 1 ? matches[0] : null
+}
+
+const BODY_WORDS = new Set([
+  'sedan',
+  'coupe',
+  'hatchback',
+  'wagon',
+  'convertible',
+  'fastback',
+  'roadster',
+])
+
+function catalogWords(value) {
+  return catalogKey(value).split(' ').filter(Boolean)
+}
+
+// eBay Trim values join trim and body, for example "EX Sedan 4-Door".
+// A separate trim and body style map to that string only when one value matches.
+export function matchCatalogTrim(list, trim, bodyStyle = '') {
+  if (!trim || !Array.isArray(list) || list.length === 0) return null
+
+  const exact = exactCatalogValue(list, trim)
+  if (exact) {
+    if (!bodyStyle) return exact
+    const exactWords = catalogWords(exact)
+    const mentionsBody = exactWords.some((word) => BODY_WORDS.has(word))
+    if (!mentionsBody || exactWords.includes(catalogKey(bodyStyle))) return exact
+    return null
+  }
+
+  const trimWords = catalogWords(trim)
+  if (trimWords.length === 0) return null
+  const bodyWords = bodyStyle ? catalogWords(bodyStyle) : []
+  const matches = list.filter((value) => {
+    const words = catalogWords(value)
+    return (
+      trimWords.every((word) => words.includes(word)) &&
+      bodyWords.every((word) => words.includes(word))
+    )
+  })
+  return matches.length === 1 ? matches[0] : null
+}
+
+function identityOnly(vehicle) {
+  return {
+    ...vehicle,
+    engine: null,
+    bodyProperty: null,
+    fitmentDetail: 'identity',
+  }
+}
+
+export function confirmFitmentSelection(vehicle, catalog) {
+  if (!vehicle?.launchPlatform || !vehicle.resolved) return vehicle
+
+  const names = catalog?.names
+    ? { ...DEFAULT_COMPATIBILITY_NAMES, ...catalog.names }
+    : null
+  const withNames = names
+    ? { ...vehicle, compatibilityNames: names }
+    : vehicle
+
+  // A failed taxonomy lookup still checks Year, Make, and Model.
+  // Trim and Engine are omitted because their local text is not eBay's string.
+  if (!catalog) return identityOnly(withNames)
+
+  let trim = null
+  if (vehicle.trim && names?.trim && Array.isArray(catalog.trims)) {
+    trim = matchCatalogTrim(catalog.trims, vehicle.trim, vehicle.bodyStyle)
+  }
+
+  let engine = null
+  if (vehicle.engine && names?.engine && Array.isArray(catalog.engines)) {
+    engine = exactCatalogValue(catalog.engines, vehicle.engine)
+  }
+
+  let bodyStyle = vehicle.bodyStyle
+  let bodyProperty = null
+  if (bodyStyle && names?.body && Array.isArray(catalog.bodyStyles)) {
+    const exact = exactCatalogValue(catalog.bodyStyles, bodyStyle)
+    if (exact) {
+      bodyStyle = exact
+      bodyProperty = names.body
+    } else if (vehicle.bodyUnverified) {
+      bodyStyle = null
+    }
+  } else if (vehicle.bodyUnverified) {
+    bodyStyle = null
+  }
+
+  return {
+    ...withNames,
+    trim,
+    engine,
+    bodyStyle,
+    bodyProperty,
+    trimUnverified: false,
+    compatibilityNames: names,
+  }
+}
+
+export function compatibilityPairs(vehicle) {
   if (!vehicle?.launchPlatform || !vehicle.resolved) return null
 
+  const names = {
+    ...DEFAULT_COMPATIBILITY_NAMES,
+    ...(vehicle.compatibilityNames || {}),
+  }
   const pairs = [
-    ['Year', vehicle.year],
-    ['Make', vehicle.make],
-    ['Model', vehicle.model],
+    [names.year, vehicle.year],
+    [names.make, vehicle.make],
+    [names.model, vehicle.model],
   ]
-  if (vehicle.trim) pairs.push(['Trim', vehicle.trim])
+  if (vehicle.fitmentDetail !== 'identity') {
+    if (vehicle.trim && names.trim) pairs.push([names.trim, vehicle.trim])
+    if (vehicle.engine && names.engine) pairs.push([names.engine, vehicle.engine])
+    if (vehicle.bodyProperty && vehicle.bodyStyle) {
+      pairs.push([vehicle.bodyProperty, vehicle.bodyStyle])
+    }
+  }
 
   if (
-    pairs.some(
-      ([, value]) =>
-        typeof value !== 'string' || !value || /[;,:]/.test(value)
+    pairs.slice(0, 3).some(
+      ([name, value]) =>
+        typeof name !== 'string' ||
+        typeof value !== 'string' ||
+        !name ||
+        !value ||
+        /[;:]/.test(name) ||
+        /[;:]/.test(value)
     )
   ) {
     return null
   }
 
+  return pairs.filter(
+    ([name, value]) =>
+      typeof name === 'string' &&
+      typeof value === 'string' &&
+      name &&
+      value &&
+      !/[;:]/.test(name) &&
+      !/[;:]/.test(value)
+  )
+}
+
+export function ebayCompatibilityFilter(vehicle) {
+  const pairs = compatibilityPairs(vehicle)
+  if (!pairs) return null
   return pairs.map(([name, value]) => `${name}:${value}`).join(';')
+}
+
+export function compatibilityPropertyList(vehicle) {
+  const pairs = compatibilityPairs(vehicle)
+  if (!pairs) return null
+  return pairs.map(([name, value]) => ({ name, value }))
 }
 
 export function partsKeyword(query, vehicle) {

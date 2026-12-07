@@ -13,6 +13,7 @@ import {
   guestLimitMessage,
 } from './src/guestAdviceLimit.js'
 import { PartsSearchError, searchEbayParts } from './src/ebayParts.js'
+import { fitmentVehicleOptions } from './src/fitment/options.js'
 
 dotenv.config({ quiet: true })
 
@@ -24,9 +25,13 @@ export const PARTS_IP_LIMIT = 20
 export const PARTS_IP_WINDOW_MS = 60 * 60 * 1000
 export const PARTS_DAILY_LIMIT = 1500
 export const PARTS_DAILY_WINDOW_MS = 24 * 60 * 60 * 1000
+export const FITMENT_OPTIONS_IP_LIMIT = 60
+export const FITMENT_OPTIONS_DAILY_LIMIT = 2000
 const PARTS_MAKE_MAX = 40
 const PARTS_MODEL_MAX = 60
 const PARTS_PART_MAX = 80
+const PARTS_SPEC_MAX = 80
+const PARTS_ENGINE_MAX = 160
 const PARTS_TEXT = /^[A-Za-z0-9][A-Za-z0-9 .,&/'()+#"-]*$/
 const USER_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -195,6 +200,31 @@ export function createPartsSearchLimiter({
   }
 }
 
+export function createFitmentOptionsLimiter({
+  now = () => Date.now(),
+  ipLimit = FITMENT_OPTIONS_IP_LIMIT,
+  ipWindowMs = PARTS_IP_WINDOW_MS,
+  dailyLimit = FITMENT_OPTIONS_DAILY_LIMIT,
+  dailyWindowMs = PARTS_DAILY_WINDOW_MS,
+} = {}) {
+  const perIp = createRateLimiter({
+    limit: ipLimit,
+    windowMs: ipWindowMs,
+    now,
+  })
+  const perDay = createRateLimiter({
+    limit: dailyLimit,
+    windowMs: dailyWindowMs,
+    now,
+  })
+
+  return function consume(ip) {
+    const ipResult = perIp(ip || 'unknown')
+    if (!ipResult.allowed) return ipResult
+    return perDay('ebay-fitment-options')
+  }
+}
+
 function partsField(value, maxLength) {
   if (typeof value !== 'string' || value.length > maxLength + 8) return ''
 
@@ -360,6 +390,8 @@ export function createApp({
   guestLimit = createGuestLimiter({ limit: GUEST_ADVICE_LIMIT }),
   searchParts = searchEbayParts,
   partsRateLimit = createPartsSearchLimiter(),
+  fitmentOptions = fitmentVehicleOptions,
+  fitmentOptionsLimit = createFitmentOptionsLimiter(),
   trustProxy = process.env.RENDER === 'true',
 } = {}) {
   const app = express()
@@ -390,16 +422,75 @@ export function createApp({
     res.json({ status: 'ok' })
   })
 
+  app.get('/api/fitment-options', async (req, res) => {
+    try {
+      const year = partsYear(req.query?.year)
+      const make = partsField(req.query?.make, PARTS_MAKE_MAX)
+      const model = partsField(req.query?.model, PARTS_MODEL_MAX)
+      const trim = optionalPartsField(req.query?.trim, PARTS_SPEC_MAX)
+      const bodyStyle = optionalPartsField(req.query?.bodyStyle, PARTS_SPEC_MAX)
+
+      if (!year || !make || !model || !trim.ok || !bodyStyle.ok) {
+        return res.status(400).json({
+          error: 'Enter a vehicle year, make, and model.',
+        })
+      }
+
+      const limitResult = fitmentOptionsLimit(req.ip || 'unknown')
+      if (!limitResult.allowed) {
+        res.set('Retry-After', String(limitResult.retryAfterSeconds))
+        return res.status(429).json({
+          error: 'Too many fitment lookups. Please wait and try again.',
+        })
+      }
+
+      const options = await fitmentOptions({
+        year,
+        make,
+        model,
+        trim: trim.value,
+        bodyStyle: bodyStyle.value,
+      })
+
+      return res.json(options)
+    } catch (error) {
+      if (error instanceof PartsSearchError) {
+        console.error(
+          error.statusCode === 503
+            ? 'eBay parts search is not configured.'
+            : 'eBay fitment options failed.'
+        )
+        return res.status(error.statusCode).json({
+          error: error.message,
+        })
+      }
+
+      console.error('eBay fitment options failed.')
+      return res.status(500).json({
+        error: 'Unable to load fitment options.',
+      })
+    }
+  })
+
   app.get('/api/parts-search', async (req, res) => {
     try {
       const year = partsYear(req.query?.year)
       const make = partsField(req.query?.make, PARTS_MAKE_MAX)
       const model = partsField(req.query?.model, PARTS_MODEL_MAX)
       const part = partsField(req.query?.part, PARTS_PART_MAX)
-      const trim = optionalPartsField(req.query?.trim, PARTS_MAKE_MAX)
-      const bodyStyle = optionalPartsField(req.query?.bodyStyle, PARTS_MAKE_MAX)
+      const trim = optionalPartsField(req.query?.trim, PARTS_SPEC_MAX)
+      const bodyStyle = optionalPartsField(req.query?.bodyStyle, PARTS_SPEC_MAX)
+      const engine = optionalPartsField(req.query?.engine, PARTS_ENGINE_MAX)
 
-      if (!year || !make || !model || !part || !trim.ok || !bodyStyle.ok) {
+      if (
+        !year ||
+        !make ||
+        !model ||
+        !part ||
+        !trim.ok ||
+        !bodyStyle.ok ||
+        !engine.ok
+      ) {
         return res.status(400).json({
           error: 'Enter a vehicle year, make, model, and part to search.',
         })
@@ -421,6 +512,7 @@ export function createApp({
         part,
         trim: trim.value,
         bodyStyle: bodyStyle.value,
+        engine: engine.value,
       })
       const items = Array.isArray(result) ? result : result?.items
 
