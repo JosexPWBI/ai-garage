@@ -5,8 +5,9 @@ import {
   isMissingVehicleSpecColumn,
   vehicleSpecFromRow,
 } from './buildAdvice'
+import PlanLineItems from './PlanLineItems'
 
-export default function MyGarage({ onBack }) {
+export default function MyGarage({ onBack, onOpenPart }) {
   const [selectedBuild, setSelectedBuild] = useState(null)
   const [savedBuilds, setSavedBuilds] = useState([])
   const [loadingBuilds, setLoadingBuilds] = useState(true)
@@ -211,31 +212,16 @@ export default function MyGarage({ onBack }) {
           <h2>Recommended Build Plan</h2>
 
           {selectedBuild.recommendations.length > 0 ? (
-            selectedBuild.recommendations.map(
-              (recommendation, index) => (
-                <div
-                  className="saved-build-card"
-                  key={index}
-                >
-                  <h3>
-                    {index + 1}.{' '}
-                    {recommendation.name ||
-                      `Recommendation ${index + 1}`}
-                  </h3>
-
-                  <p>
-                    Estimated Budget: $
-                    {Number(
-                      recommendation.budget || 0
-                    ).toLocaleString()}
-                  </p>
-
-                  {recommendation.reason && (
-                    <p>{recommendation.reason}</p>
-                  )}
-                </div>
-              )
-            )
+            <PlanLineItems
+              recommendations={selectedBuild.recommendations}
+              totalBudget={selectedBuild.budget}
+              onOpenPart={
+                typeof onOpenPart === 'function'
+                  ? (recommendation) =>
+                      onOpenPart(selectedBuild, recommendation)
+                  : null
+              }
+            />
           ) : (
             <div className="garage-empty-state">
               <p>
