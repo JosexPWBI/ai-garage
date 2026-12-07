@@ -20,6 +20,8 @@ import {
   guestUsesLeft,
 } from './guestAdviceLimit'
 import FindParts from './FindParts'
+import PlanLineItems from './PlanLineItems'
+import { planPartFocus } from './vendorPart'
 import { CONCEPT_ONLY_LABEL } from './fitment/presentation'
 
 // Capture only recovery state before the auth client consumes the URL fragment.
@@ -59,8 +61,10 @@ function App() {
   const [showMyGarage, setShowMyGarage] = useState(false)
   const [showMemberProfile, setShowMemberProfile] = useState(false)
   const [upgradePhotos, setUpgradePhotos] = useState({})
+  const [partRequest, setPartRequest] = useState(null)
 
   const buildSectionRef = useRef(null)
+  const partRequestId = useRef(0)
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data, error: sessionError }) => {
@@ -674,6 +678,17 @@ function App() {
   const recommendations = getRecommendations()
   const buildBudget = Number(budget) || 0
 
+  function openPlanPart(build, recommendation) {
+    const focus = planPartFocus(build, recommendation)
+    if (!focus) return
+    partRequestId.current += 1
+    setPartRequest({
+      id: partRequestId.current,
+      ...focus,
+    })
+    setShowMyGarage(false)
+  }
+
   if (showViewer) {
     return <Suspense fallback={<p role="status">Opening 3D Garage…</p>}><VehicleViewer onBack={() => setShowViewer(false)} /></Suspense>
   }
@@ -713,6 +728,7 @@ function App() {
   if (showMyGarage) {
     return (
       <MyGarage
+        onOpenPart={openPlanPart}
         onBack={() => {
           setShowMyGarage(false)
 
@@ -1041,6 +1057,29 @@ function App() {
                 goal={goal}
               />
 
+              {recommendations.length > 0 && (
+                <div className="plan-line-block">
+                  <h3>Recommended Build Plan</h3>
+                  <PlanLineItems
+                    recommendations={recommendations}
+                    totalBudget={buildBudget}
+                    onOpenPart={(recommendation) =>
+                      openPlanPart(
+                        {
+                          year,
+                          make,
+                          model,
+                          trim,
+                          bodyStyle,
+                          engine,
+                        },
+                        recommendation
+                      )
+                    }
+                  />
+                </div>
+              )}
+
               <div className="save-build-row">
                 <button
                   type="button"
@@ -1268,6 +1307,7 @@ function App() {
           bodyStyle={bodyStyle}
           engine={engine}
           user={user}
+          partRequest={partRequest}
         />
       </section>
     </main>

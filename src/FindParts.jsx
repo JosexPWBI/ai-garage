@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiUrl } from './apiOrigin'
 import FitmentFields from './FitmentFields'
 import { supabase } from './supabaseClient'
@@ -7,6 +7,11 @@ import {
   FITMENT_LATER_NOTE,
   presentItemFitment,
 } from './fitment/presentation.js'
+import {
+  clearedPartFocus,
+  partsSearchParams,
+  showingPartLabel,
+} from './vendorPart'
 
 function readSavedBuilds() {
   try {
@@ -106,10 +111,12 @@ export default function FindParts({
   bodyStyle: bodyProp = '',
   engine: engineProp = '',
   user = null,
+  partRequest = null,
 }) {
   const [storedCar, setStoredCar] = useState(() => savedGarageCar(readSavedBuilds()))
   const [carOverride, setCarOverride] = useState(null)
   const [partTerm, setPartTerm] = useState('')
+  const [showingPart, setShowingPart] = useState('')
   const [trim, setTrim] = useState('')
   const [bodyStyle, setBodyStyle] = useState('')
   const [engine, setEngine] = useState('')
@@ -122,6 +129,10 @@ export default function FindParts({
   const [launchPlatform, setLaunchPlatform] = useState(false)
   const partsEditedRef = useRef(false)
   const specsEditedRef = useRef(false)
+  const handledRequestRef = useRef(0)
+  const searchGeneration = useRef(0)
+  const chipRef = useRef(null)
+  const partInputRef = useRef(null)
   const formCar =
     year.trim() && make.trim() && model.trim()
       ? { year: year.trim(), make: make.trim(), model: model.trim() }
@@ -192,18 +203,29 @@ export default function FindParts({
     }
   }
 
-  async function handlePartsSearch() {
+  const runSearch = useCallback(async (fields, replace = false) => {
+    const generation = ++searchGeneration.current
+    const active = () => generation === searchGeneration.current
     setPartsError('')
-    const nextYear = partsYear.trim()
-    const nextMake = partsMake.trim()
-    const nextModel = partsModel.trim()
-    const nextPart = partTerm.trim()
-    const nextTrim = trim.trim()
-    const nextBody = bodyStyle.trim()
-    const nextEngine = engine.trim()
+
+    const nextYear = String(fields.year ?? '').trim()
+    const nextMake = String(fields.make ?? '').trim()
+    const nextModel = String(fields.model ?? '').trim()
+    const nextPart = String(fields.part ?? '').trim()
+    const nextTrim = String(fields.trim ?? '').trim()
+    const nextBody = String(fields.bodyStyle ?? '').trim()
+    const nextEngine = String(fields.engine ?? '').trim()
 
     if (!nextYear || !nextMake || !nextModel || !nextPart) {
+      if (replace) {
+        setPartsResults(null)
+        setFitmentNotice('')
+        setFitmentVehicle('')
+        setExcludedCount(0)
+        setLaunchPlatform(false)
+      }
       setPartsError('Enter a year, make, model, and the part you need.')
+      setPartsLoading(false)
       return
     }
 
@@ -215,15 +237,15 @@ export default function FindParts({
     setLaunchPlatform(false)
 
     try {
-      const params = new URLSearchParams({
+      const params = partsSearchParams({
         year: nextYear,
         make: nextMake,
         model: nextModel,
         part: nextPart,
+        trim: nextTrim,
+        bodyStyle: nextBody,
+        engine: nextEngine,
       })
-      if (nextTrim) params.set('trim', nextTrim)
-      if (nextBody) params.set('bodyStyle', nextBody)
-      if (nextEngine) params.set('engine', nextEngine)
       const response = await fetch(
         apiUrl(`/api/parts-search?${params.toString()}`)
       )
@@ -234,6 +256,8 @@ export default function FindParts({
       } catch {
         data = null
       }
+
+      if (!active()) return
 
       if (!response.ok) {
         const message = typeof data?.error === 'string' ? data.error.trim() : ''
@@ -263,6 +287,7 @@ export default function FindParts({
         )
       )
     } catch (error) {
+      if (!active()) return
       if (error instanceof TypeError) {
         setPartsError('Could not reach the parts search. Please try again.')
       } else {
@@ -279,20 +304,95 @@ export default function FindParts({
       setExcludedCount(0)
       setLaunchPlatform(false)
     } finally {
-      setPartsLoading(false)
+      if (active()) setPartsLoading(false)
     }
+  }, [])
+
+  useEffect(() => {
+    if (!partRequest?.id || !partRequest.part) return
+    if (handledRequestRef.current === partRequest.id) return
+    handledRequestRef.current = partRequest.id
+
+    const car = partRequest.car || {}
+    specsEditedRef.current = true
+    partsEditedRef.current = true
+    setCarOverride({
+      year: car.year || '',
+      make: car.make || '',
+      model: car.model || '',
+    })
+    setTrim(car.trim || '')
+    setBodyStyle(car.bodyStyle || '')
+    setEngine(car.engine || '')
+    setPartTerm(partRequest.part)
+    setShowingPart(partRequest.part)
+    void runSearch(
+      {
+        year: car.year || '',
+        make: car.make || '',
+        model: car.model || '',
+        part: partRequest.part,
+        trim: car.trim || '',
+        bodyStyle: car.bodyStyle || '',
+        engine: car.engine || '',
+      },
+      true
+    ).finally(() => {
+      window.setTimeout(() => {
+        chipRef.current?.scrollIntoView({ block: 'start' })
+      }, 0)
+    })
+  }, [partRequest, runSearch])
+
+  useEffect(() => {
+    if (!showingPart) return
+    const node = chipRef.current
+    if (!node) return
+    node.focus({ preventScroll: true })
+    node.scrollIntoView({ block: 'start' })
+  }, [showingPart, partRequest])
+
+  function handlePartsSearch() {
+    setShowingPart('')
+    void runSearch({
+      year: partsYear,
+      make: partsMake,
+      model: partsModel,
+      part: partTerm,
+      trim,
+      bodyStyle,
+      engine,
+    })
   }
 
+  function clearShowingPart() {
+    searchGeneration.current += 1
+    const cleared = clearedPartFocus()
+    setPartsLoading(false)
+    setShowingPart(cleared.showingPart)
+    setPartTerm(cleared.partTerm)
+    setPartsResults(cleared.partsResults)
+    setPartsError(cleared.partsError)
+    setFitmentNotice(cleared.fitmentNotice)
+    setFitmentVehicle(cleared.fitmentVehicle)
+    setExcludedCount(cleared.excludedCount)
+    setLaunchPlatform(cleared.launchPlatform)
+    partInputRef.current?.focus()
+  }
+
+  const showingLabel = showingPartLabel(showingPart)
+
   return (
-    <div className="garage-card parts-card" id="find-parts">
+    <section className="garage-card parts-card" id="find-parts" aria-label="Vendors">
       <div className="form-heading">
-        <p className="form-kicker">EBAY PARTS</p>
+        <p className="form-kicker">VENDORS</p>
         <h2>Find Parts</h2>
         <p className="form-intro">
-          Search eBay for a part for this car. A fit badge appears only when
-          eBay confirms the listing. Trim and engine lists use eBay's catalog
-          for the supported cars. The year, make, and model start from the
-          build form, or from your newest saved garage car.
+          Search eBay for a part for this car. Choose a recommended build
+          item to open it here. A fit badge appears only when eBay confirms
+          the listing. Trim and engine lists use eBay's catalog for the
+          supported cars. The year, make, and model start from the build
+          form, or from your newest saved garage car.
         </p>
       </div>
 
@@ -356,11 +456,18 @@ export default function FindParts({
       <label>
         Part
         <input
+          ref={partInputRef}
           type="text"
           maxLength={80}
           placeholder="front brake rotors"
           value={partTerm}
-          onChange={(event) => setPartTerm(event.target.value)}
+          onChange={(event) => {
+            const value = event.target.value
+            setPartTerm(value)
+            setShowingPart((current) =>
+              current && value.trim() !== current ? '' : current
+            )
+          }}
         />
         <span className="field-help">
           Listings open on eBay in a new tab.
@@ -375,6 +482,24 @@ export default function FindParts({
       >
         {partsLoading ? 'Searching eBay...' : 'Search'}
       </button>
+
+      {showingLabel && (
+        <div
+          className="parts-filter-chip"
+          role="status"
+          tabIndex={-1}
+          ref={chipRef}
+        >
+          <span>{showingLabel}</span>
+          <button
+            type="button"
+            onClick={clearShowingPart}
+            aria-label={`Clear ${showingPart} filter`}
+          >
+            Clear
+          </button>
+        </div>
+      )}
 
       {partsLoading && (
         <div className="loading-panel" role="status">
@@ -439,6 +564,6 @@ export default function FindParts({
           ))}
         </div>
       )}
-    </div>
+    </section>
   )
 }
