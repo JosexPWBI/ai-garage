@@ -1,3 +1,4 @@
+import { planLineOrder } from './planOrder'
 import { planPartName, recommendationBudget } from './vendorPart'
 
 export default function PlanLineItems({
@@ -26,10 +27,20 @@ export default function PlanLineItems({
             typeof recommendation?.reason === 'string'
               ? recommendation.reason.trim()
               : ''
+          const order = planLineOrder(recommendation)
           const content = (
             <>
-              <span className="plan-line-name">
-                {index + 1}. {title}
+              <span className={order.nameClassName}>
+                {order.ordered ? (
+                  <span className="plan-line-name-ordered">
+                    {index + 1}. {title}
+                  </span>
+                ) : (
+                  `${index + 1}. ${title}`
+                )}
+                {order.badge ? (
+                  <span className="plan-line-ordered">{order.badge}</span>
+                ) : null}
               </span>
               <span className="plan-line-budget">
                 Estimated Budget: $
@@ -37,6 +48,11 @@ export default function PlanLineItems({
               </span>
               {reason ? (
                 <span className="plan-line-reason">{reason}</span>
+              ) : null}
+              {order.orderedNote ? (
+                <span className="plan-line-ordered-note">
+                  {order.orderedNote}
+                </span>
               ) : null}
               {canOpen && name ? (
                 <span className="plan-line-action">Find this part</span>

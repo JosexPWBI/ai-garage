@@ -21,6 +21,11 @@ import {
 } from './guestAdviceLimit'
 import FindParts from './FindParts'
 import PlanLineItems from './PlanLineItems'
+import {
+  recommendationsForSave,
+  recommendationsKeptFromSave,
+  savedBuildsForBackup,
+} from './planOrder'
 import { planPartFocus } from './vendorPart'
 import { CONCEPT_ONLY_LABEL } from './fitment/presentation'
 
@@ -198,13 +203,9 @@ function App() {
       return
     }
 
-    const recommendationsWithBudget = recommendations.map(
-      (recommendation) => ({
-        ...recommendation,
-        budget: Math.round(
-          buildBudget * ((recommendation.percent || 0) / 100)
-        ),
-      })
+    const recommendationsWithBudget = recommendationsForSave(
+      recommendations,
+      buildBudget
     )
 
     const spec = {
@@ -272,7 +273,10 @@ function App() {
       goal: savedBuild.goal,
       budget: savedBuild.budget,
       notes: savedBuild.notes || '',
-      recommendations: savedBuild.recommendations || [],
+      recommendations: recommendationsKeptFromSave(
+        savedBuild.recommendations,
+        recommendationsWithBudget
+      ),
       aiAdvice: savedBuild.ai_advice || savedAdvice,
       isPublic: savedBuild.is_public || false,
       isLiked: false,
@@ -298,7 +302,7 @@ function App() {
 
       localStorage.setItem(
         'pwbiSavedBuilds',
-        JSON.stringify(updatedBuilds)
+        JSON.stringify(savedBuildsForBackup(updatedBuilds))
       )
     } catch (localError) {
       console.error(
