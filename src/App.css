@@ -1544,6 +1544,45 @@ button.plan-line-item:focus-visible {
   line-height: 1.3;
 }
 
+.plan-line-name-with-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  max-width: 100%;
+  column-gap: 10px;
+  row-gap: 4px;
+}
+
+.plan-line-name-ordered {
+  max-width: 100%;
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+}
+
+.plan-line-ordered {
+  display: inline-block;
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border: 1px solid rgba(183, 255, 106, 0.85);
+  border-radius: 999px;
+  background: rgba(183, 255, 106, 0.18);
+  color: #b7ff6a;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  line-height: 1.5;
+  text-transform: none;
+}
+
+.plan-line-ordered-note {
+  color: #d6e1ea;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+  padding-left: 8px;
+  border-left: 2px solid rgba(183, 255, 106, 0.7);
+}
+
 .plan-line-budget {
   color: #b7ff6a;
   font-weight: 800;

@@ -4,6 +4,10 @@ import {
   isMissingVehicleSpecColumn,
   vehicleSpecFromRow,
 } from './buildAdvice'
+import {
+  recommendationsFromStored,
+  savedBuildsForBackup,
+} from './planOrder'
 
 export default function MemberProfile({ onBack }) {
   const [isEditing, setIsEditing] = useState(false)
@@ -392,8 +396,10 @@ export default function MemberProfile({ onBack }) {
             ),
             notes: build.notes || '',
             recommendations:
-              build.recommendations ||
-              [],
+              recommendationsFromStored(
+                build.recommendations ||
+                  []
+              ),
             isPublic:
               build.is_public ||
               false,
@@ -495,7 +501,9 @@ export default function MemberProfile({ onBack }) {
         localStorage.setItem(
           'pwbiSavedBuilds',
           JSON.stringify(
-            formattedBuilds
+            savedBuildsForBackup(
+              formattedBuilds
+            )
           )
         )
       } catch (error) {
@@ -663,7 +671,9 @@ export default function MemberProfile({ onBack }) {
   ) {
     localStorage.setItem(
       'pwbiSavedBuilds',
-      JSON.stringify(updatedBuilds)
+      JSON.stringify(
+        savedBuildsForBackup(updatedBuilds)
+      )
     )
 
     setSavedBuilds(updatedBuilds)

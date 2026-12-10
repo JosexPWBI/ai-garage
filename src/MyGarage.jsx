@@ -6,6 +6,10 @@ import {
   vehicleSpecFromRow,
 } from './buildAdvice'
 import PlanLineItems from './PlanLineItems'
+import {
+  recommendationsFromStored,
+  savedBuildsForBackup,
+} from './planOrder'
 
 export default function MyGarage({ onBack, onOpenPart }) {
   const [selectedBuild, setSelectedBuild] = useState(null)
@@ -91,7 +95,9 @@ export default function MyGarage({ onBack, onOpenPart }) {
             goal: build.goal,
             budget: Number(build.budget || 0),
             notes: build.notes || '',
-            recommendations: build.recommendations || [],
+            recommendations: recommendationsFromStored(
+              build.recommendations || []
+            ),
             aiAdvice: build.ai_advice || '',
             isPublic: build.is_public || false,
             createdAt: build.created_at,
@@ -102,7 +108,7 @@ export default function MyGarage({ onBack, onOpenPart }) {
           try {
             localStorage.setItem(
               'pwbiSavedBuilds',
-              JSON.stringify(formattedBuilds)
+              JSON.stringify(savedBuildsForBackup(formattedBuilds))
             )
           } catch (error) {
             console.error(
@@ -125,11 +131,13 @@ export default function MyGarage({ onBack, onOpenPart }) {
           : []
 
         setSavedBuilds(
-          localBuilds.map((build) => ({
-            ...build,
-            notes: build.notes || '',
-            aiAdvice: build.aiAdvice || '',
-          }))
+          savedBuildsForBackup(
+            localBuilds.map((build) => ({
+              ...build,
+              notes: build.notes || '',
+              aiAdvice: build.aiAdvice || '',
+            }))
+          )
         )
       } catch (error) {
         console.error(
