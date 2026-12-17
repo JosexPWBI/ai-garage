@@ -128,6 +128,59 @@ function shippingLabel(options) {
   return `${value} ${currency} shipping`
 }
 
+function imageRecord(image) {
+  if (typeof image === 'string') return { imageUrl: image }
+  if (!image || typeof image !== 'object') return null
+  return image
+}
+
+function imagePixelScore(href, image) {
+  const width = Number(image?.width)
+  const height = Number(image?.height)
+  if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) {
+    return width * height
+  }
+
+  const sized = String(href).match(/s-l(\d+)/i)
+  if (sized) {
+    const edge = Number(sized[1])
+    return edge * edge
+  }
+
+  return 1
+}
+
+// Browse API item summaries put the gallery photo on image.imageUrl.
+// Some listings only fill thumbnailImages or additionalImages.
+export function listingImageUrl(summary) {
+  if (!summary || typeof summary !== 'object') return null
+
+  const primary = ebayImageUrl(imageRecord(summary.image)?.imageUrl)
+  if (primary) return primary
+
+  let bestHref = null
+  let bestScore = -1
+  const pools = [summary.additionalImages, summary.thumbnailImages]
+
+  for (const pool of pools) {
+    if (!Array.isArray(pool)) continue
+
+    for (const entry of pool) {
+      const image = imageRecord(entry)
+      const href = ebayImageUrl(image?.imageUrl)
+      if (!href) continue
+
+      const score = imagePixelScore(href, image)
+      if (score > bestScore) {
+        bestHref = href
+        bestScore = score
+      }
+    }
+  }
+
+  return bestHref
+}
+
 export function mapEbayItem(summary) {
   if (!summary || typeof summary !== 'object') return null
 
@@ -142,7 +195,7 @@ export function mapEbayItem(summary) {
     title,
     price: priceValue && currency ? { value: priceValue, currency } : null,
     condition: cleanLabel(summary.condition, 40),
-    imageUrl: ebayImageUrl(summary.image?.imageUrl),
+    imageUrl: listingImageUrl(summary),
     itemWebUrl,
     seller: cleanLabel(summary.seller?.username, 80),
     shipping: shippingLabel(summary.shippingOptions),

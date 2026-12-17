@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import BrandPhrase from './BrandPhrase'
 import { supabase } from './supabaseClient'
 import {
   isMissingVehicleSpecColumn,
@@ -1672,7 +1673,7 @@ export default function MemberProfile({ onBack }) {
 
           <p>
             This build is shared
-            with the PWBI community.
+            with the <BrandPhrase>PWBI</BrandPhrase> community.
           </p>
 
           <div className="member-empty-card">
@@ -1842,9 +1843,7 @@ export default function MemberProfile({ onBack }) {
 
                     <div>
                       <strong>
-                        {
-                          comment.author
-                        }
+                        <BrandPhrase>{comment.author}</BrandPhrase>
                       </strong>
 
                       <p className="member-username">
@@ -1987,9 +1986,7 @@ export default function MemberProfile({ onBack }) {
 
                                 <div>
                                   <strong>
-                                    {
-                                      reply.author
-                                    }
+                                    <BrandPhrase>{reply.author}</BrandPhrase>
                                   </strong>
 
                                   <p className="member-username">
@@ -2091,7 +2088,7 @@ export default function MemberProfile({ onBack }) {
 
         <div className="member-profile-info">
           <p className="form-kicker">
-            PWBI MEMBER PROFILE
+            <BrandPhrase>PWBI MEMBER PROFILE</BrandPhrase>
           </p>
 
           {isEditing ? (
@@ -2150,7 +2147,7 @@ export default function MemberProfile({ onBack }) {
               </p>
 
               <p className="member-bio">
-                {bio}
+                <BrandPhrase>{bio}</BrandPhrase>
               </p>
             </>
           )}

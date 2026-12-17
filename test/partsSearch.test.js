@@ -550,6 +550,72 @@ test('an unset CORS allowlist still accepts the static site', async () => {
   })
 })
 
+test('listing photos use the live eBay gallery image, then another photo or the largest thumbnail', () => {
+  const primary = mapEbayItemSummaries({
+    itemSummaries: [{
+      title: 'Coilover kit',
+      itemWebUrl: 'https://www.ebay.com/itm/1',
+      price: { value: '10.00', currency: 'USD' },
+      image: { imageUrl: 'https://i.ebayimg.com/images/g/primary/s-l225.jpg' },
+      thumbnailImages: [
+        { imageUrl: 'https://i.ebayimg.com/images/g/primary/s-l500.jpg' },
+      ],
+    }],
+  })
+  assert.equal(
+    primary[0].imageUrl,
+    'https://i.ebayimg.com/images/g/primary/s-l225.jpg'
+  )
+
+  const fallback = mapEbayItemSummaries({
+    itemSummaries: [{
+      title: 'Bushing set',
+      itemWebUrl: 'https://www.ebay.com/itm/2',
+      price: { value: '10.00', currency: 'USD' },
+      image: { imageUrl: 'https://evil.example/blocked.jpg' },
+      additionalImages: [
+        { imageUrl: 'https://evil.example/extra.jpg' },
+        { imageUrl: 'https://i.ebayimg.com/images/g/extra/s-l1600.jpg', width: 1600, height: 1600 },
+      ],
+      thumbnailImages: [
+        { imageUrl: 'https://i.ebayimg.com/images/g/bush/s-l140.jpg' },
+        { imageUrl: 'https://i.ebayimg.com/images/g/bush/s-l500.jpg' },
+        'https://i.ebayimg.com/images/g/bush/s-l225.jpg',
+      ],
+    }],
+  })
+  assert.equal(
+    fallback[0].imageUrl,
+    'https://i.ebayimg.com/images/g/extra/s-l1600.jpg'
+  )
+
+  const thumbsOnly = mapEbayItemSummaries({
+    itemSummaries: [{
+      title: 'Control arm',
+      itemWebUrl: 'https://www.ebay.com/itm/3',
+      thumbnailImages: [
+        { imageUrl: 'https://i.ebayimg.com/images/g/arm/s-l96.jpg' },
+        { imageUrl: 'https://i.ebayimg.com/images/g/arm/s-l500.jpg' },
+        { imageUrl: 'http://i.ebayimg.com/images/g/arm/s-l1600.jpg' },
+      ],
+    }],
+  })
+  assert.equal(
+    thumbsOnly[0].imageUrl,
+    'https://i.ebayimg.com/images/g/arm/s-l500.jpg'
+  )
+
+  const none = mapEbayItemSummaries({
+    itemSummaries: [{
+      title: 'Hardware',
+      itemWebUrl: 'https://www.ebay.com/itm/4',
+      image: { imageUrl: 'https://evil.example/none.jpg' },
+      thumbnailImages: [{ imageUrl: 'not a url' }],
+    }],
+  })
+  assert.equal(none[0].imageUrl, null)
+})
+
 test('mapEbayItemSummaries keeps at most 16 listings', () => {
   const items = mapEbayItemSummaries({
     itemSummaries: Array.from({ length: 20 }, (_, index) => ({

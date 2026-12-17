@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import '@google/model-viewer'
 import './VehicleViewer.css'
 import { CONCEPT_ONLY_LABEL } from './fitment/presentation'
+import BrandPhrase from './BrandPhrase'
 
 // U.S. 2007 Accord sedan availability: Honda 2007 full-line brochure, p.14.
 // Code/name mapping: AutomotiveTouchup and Sherwin-Williams 2007 import color book.
@@ -91,7 +92,7 @@ function ModelPreview({ onBack, vehicle, onSelect }) {
   return (
     <main className="vehicle-room">
       <header className="vehicle-room-heading">
-        <div><p className="form-kicker">PWBI · 3D GARAGE</p><h1>{vehicle.name}</h1>
+        <div><p className="form-kicker"><BrandPhrase>PWBI</BrandPhrase> · 3D GARAGE</p><h1>{vehicle.name}</h1>
           <p>Explore your vehicle model library.</p></div>
         <button type="button" onClick={onBack}>Back to AI Garage</button>
       </header>

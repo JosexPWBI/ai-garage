@@ -1,15 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { apiUrl } from './apiOrigin'
 import FitmentFields from './FitmentFields'
 import { supabase } from './supabaseClient'
 import { savedGarageCar } from './savedGarageCar'
-import {
-  FITMENT_LATER_NOTE,
-  presentItemFitment,
-} from './fitment/presentation.js'
+import { fetchPartListings } from './fetchPartListings'
+import PartsBinCard from './PartsBinCard'
 import {
   clearedPartFocus,
-  partsSearchParams,
   showingPartLabel,
 } from './vendorPart'
 
@@ -19,34 +15,6 @@ function readSavedBuilds() {
   } catch {
     return []
   }
-}
-
-function formatPartPrice(price) {
-  if (!price || typeof price.value !== 'string' || typeof price.currency !== 'string') {
-    return 'Price unavailable'
-  }
-
-  const amount = Number(price.value)
-  if (!Number.isFinite(amount)) return 'Price unavailable'
-
-  try {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: price.currency,
-    }).format(amount)
-  } catch {
-    return `${price.value} ${price.currency}`
-  }
-}
-
-function partsMeta(item) {
-  return [
-    item.condition,
-    item.shipping,
-    item.seller ? `Seller ${item.seller}` : '',
-  ]
-    .filter((value) => typeof value === 'string' && value.trim())
-    .join(' · ')
 }
 
 function fitmentVehicleLine(vehicle) {
@@ -62,45 +30,6 @@ function fitmentVehicleLine(vehicle) {
   ]
     .filter((value) => typeof value === 'string' && value.trim())
     .join(' ')
-}
-
-function FitmentMarks({ item, launchPlatform }) {
-  const presentation = presentItemFitment({
-    status: item?.fitmentStatus,
-    source: item?.fitmentSource,
-    launchPlatform,
-  })
-
-  return (
-    <>
-      {presentation.badge && (
-        <p className="parts-fit-badge">{presentation.badge}</p>
-      )}
-      {presentation.note && (
-        <p className="parts-fit-note">{presentation.note}</p>
-      )}
-    </>
-  )
-}
-
-function PartPhoto({ src }) {
-  const [failed, setFailed] = useState(false)
-
-  if (!src || failed) {
-    return (
-      <div className="parts-photo-fallback" aria-hidden="true">
-        No photo
-      </div>
-    )
-  }
-
-  return (
-    <img
-      src={src}
-      alt=""
-      onError={() => setFailed(true)}
-    />
-  )
 }
 
 export default function FindParts({
@@ -237,7 +166,7 @@ export default function FindParts({
     setLaunchPlatform(false)
 
     try {
-      const params = partsSearchParams({
+      const result = await fetchPartListings({
         year: nextYear,
         make: nextMake,
         model: nextModel,
@@ -246,46 +175,24 @@ export default function FindParts({
         bodyStyle: nextBody,
         engine: nextEngine,
       })
-      const response = await fetch(
-        apiUrl(`/api/parts-search?${params.toString()}`)
-      )
-
-      let data = null
-      try {
-        data = await response.json()
-      } catch {
-        data = null
-      }
 
       if (!active()) return
 
-      if (!response.ok) {
-        const message = typeof data?.error === 'string' ? data.error.trim() : ''
-        throw new Error(
-          message.length > 0 && message.length <= 180
-            ? message
-            : 'Could not search eBay for parts.'
-        )
+      if (!result.ok) {
+        setPartsError(result.error)
+        setPartsResults(null)
+        setFitmentNotice('')
+        setFitmentVehicle('')
+        setExcludedCount(0)
+        setLaunchPlatform(false)
+        return
       }
 
-      const nextLaunch = data?.fitment?.launchPlatform === true
-      const notice =
-        data?.fitment?.notice === FITMENT_LATER_NOTE ? FITMENT_LATER_NOTE : ''
-      const excluded = Number(data?.fitment?.excluded)
-
-      setLaunchPlatform(nextLaunch)
-      setFitmentNotice(notice)
-      setFitmentVehicle(fitmentVehicleLine(data?.vehicle))
-      setExcludedCount(Number.isFinite(excluded) && excluded > 0 ? excluded : 0)
-      setPartsResults(
-        (Array.isArray(data?.items) ? data.items : []).filter((item) =>
-          presentItemFitment({
-            status: item?.fitmentStatus,
-            source: item?.fitmentSource,
-            launchPlatform: nextLaunch,
-          }).include
-        )
-      )
+      setLaunchPlatform(result.launchPlatform)
+      setFitmentNotice(result.notice)
+      setFitmentVehicle(fitmentVehicleLine(result.vehicle))
+      setExcludedCount(result.excluded)
+      setPartsResults(result.items)
     } catch (error) {
       if (!active()) return
       if (error instanceof TypeError) {
@@ -535,32 +442,15 @@ export default function FindParts({
       )}
 
       {partsResults && partsResults.length > 0 && (
-        <div className="parts-results" aria-live="polite">
+        <div className="parts-bin-grid" aria-live="polite">
           {partsResults.map((item, index) => (
-            <article
-              className="parts-result"
+            <PartsBinCard
               key={`${item.itemWebUrl || item.title}-${index}`}
-            >
-              <PartPhoto src={item.imageUrl} />
-              <div>
-                <FitmentMarks item={item} launchPlatform={launchPlatform} />
-                <h3>{item.title}</h3>
-                <p className="parts-price">{formatPartPrice(item.price)}</p>
-                {partsMeta(item) && (
-                  <p className="parts-meta">{partsMeta(item)}</p>
-                )}
-                {item.itemWebUrl && (
-                  <a
-                    className="parts-link"
-                    href={item.itemWebUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    View on eBay
-                  </a>
-                )}
-              </div>
-            </article>
+              item={item}
+              index={index}
+              launchPlatform={launchPlatform}
+              vehicleName={[partsYear, partsModel].filter((value) => String(value || '').trim()).join(' ')}
+            />
           ))}
         </div>
       )}
