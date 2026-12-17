@@ -731,18 +731,6 @@
     0 0 20px rgba(0, 167, 200, 0.4);
 }
 
-.neon.soft.lime {
-  color: #b9e69a;
-  box-shadow:
-    0 0 8px rgba(184, 242, 139, 0.4),
-    0 0 22px rgba(184, 242, 139, 0.22),
-    inset 0 0 8px rgba(184, 242, 139, 0.3);
-  text-shadow:
-    0 0 3px rgba(246, 255, 238, 0.6),
-    0 0 9px rgba(184, 242, 139, 0.7),
-    0 0 20px rgba(184, 242, 139, 0.35);
-}
-
 .neon .brand-p {
   color: #ffffff;
   text-shadow:

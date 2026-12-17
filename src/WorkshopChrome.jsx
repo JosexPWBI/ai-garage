@@ -54,10 +54,8 @@ export default function WorkshopChrome({ view, onView, onOpenGarage, children })
         </footer>
         <div className="workshop-signs">
           <div className="neon soft teal">
-            <BrandPhrase>PWBI</BrandPhrase>
+            <BrandPhrase>PWBI</BrandPhrase> Innovation Labs
           </div>
-          <div className="neon soft lime">KAIZEN</div>
-          <div className="neon soft teal">INNOVATION LABS</div>
         </div>
       </div>
     </>
