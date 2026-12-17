@@ -4,10 +4,8 @@ import vehicleData from './VehicleData'
 import { supabase } from './supabaseClient'
 import MyGarage from './MyGarage'
 import MemberProfile from './MemberProfile'
-import BuildProgress from './BuildProgress'
 import { toUpgradePhotoPaths } from './upgradePhotoPaths'
 import { findVehicleProfile } from './vehicleProfile'
-import { parseAdvisorAdvice } from './parseAdvisorAdvice'
 import {
   adviceForInsert,
   isMissingAdviceColumn,
@@ -20,14 +18,17 @@ import {
   guestUsesLeft,
 } from './guestAdviceLimit'
 import FindParts from './FindParts'
-import PlanLineItems from './PlanLineItems'
+import BuildGuide from './BuildGuide'
+import BrandPhrase from './BrandPhrase'
+import WorkshopChrome from './WorkshopChrome'
+import './workshop.css'
 import {
   recommendationsForSave,
   recommendationsKeptFromSave,
   savedBuildsForBackup,
 } from './planOrder'
 import { planPartFocus } from './vendorPart'
-import { CONCEPT_ONLY_LABEL } from './fitment/presentation'
+import { apiUrl } from './apiOrigin'
 
 // Capture only recovery state before the auth client consumes the URL fragment.
 const recoveryParams = new URLSearchParams(window.location.hash.slice(1))
@@ -64,6 +65,7 @@ function App() {
     recoveryLinkError ? 'This recovery link is invalid or expired. Request a new link below.' : ''
   )
   const [showMyGarage, setShowMyGarage] = useState(false)
+  const [workshopView, setWorkshopView] = useState('build')
   const [showMemberProfile, setShowMemberProfile] = useState(false)
   const [upgradePhotos, setUpgradePhotos] = useState({})
   const [partRequest, setPartRequest] = useState(null)
@@ -562,7 +564,7 @@ function App() {
     }
 
     return fetch(
-      'https://ai-garage-api.onrender.com/api/garage-advice',
+      apiUrl('/api/garage-advice'),
       {
         method: 'POST',
         headers,
@@ -658,6 +660,7 @@ function App() {
         countGuestUse(localStorage)
       }
       setShowBuild(true)
+      setWorkshopView('guide')
     } catch (err) {
       console.error(err)
       const signInMessage =
@@ -691,6 +694,7 @@ function App() {
       ...focus,
     })
     setShowMyGarage(false)
+    setWorkshopView('parts')
   }
 
   if (showViewer) {
@@ -748,10 +752,15 @@ function App() {
   }
 
   return (
-    <main className="garage">
-      <section className="hero">
+    <main className="garage workshop">
+      <WorkshopChrome
+        view={workshopView}
+        onView={setWorkshopView}
+        onOpenGarage={() => setShowViewer(true)}
+      >
+      <section className="hero" hidden={workshopView !== 'build'}>
         <p className="eyebrow">
-          PWBI INNOVATION LAB
+          <BrandPhrase>PWBI INNOVATION LAB</BrandPhrase>
         </p>
 
         <h1>AI Garage</h1>
@@ -767,7 +776,7 @@ function App() {
         </p>
 
         <p className="powered-by">
-          Powered by Project: We Built It
+          Powered by <BrandPhrase>Project: We Built It</BrandPhrase>
         </p>
 
         {recoveryMessage && <p role="status">{recoveryMessage}</p>}
@@ -1045,264 +1054,68 @@ function App() {
             </p>
           )}
 
-          {showBuild && (
-            <div className="build-result">
-              <div className="result-heading">
-                <p className="form-kicker">
-                  YOUR BUILD PLAN
-                </p>
-
-                <h2>Your AI Garage Plan</h2>
-              </div>
-
-              <BuildProgress
-                recommendations={recommendations}
-                budget={budget}
-                goal={goal}
-              />
-
-              {recommendations.length > 0 && (
-                <div className="plan-line-block">
-                  <h3>Recommended Build Plan</h3>
-                  <PlanLineItems
-                    recommendations={recommendations}
-                    totalBudget={buildBudget}
-                    onOpenPart={(recommendation) =>
-                      openPlanPart(
-                        {
-                          year,
-                          make,
-                          model,
-                          trim,
-                          bodyStyle,
-                          engine,
-                        },
-                        recommendation
-                      )
-                    }
-                  />
-                </div>
-              )}
-
-              <div className="save-build-row">
-                <button
-                  type="button"
-                  className="save-build-button"
-                  disabled={!aiAdvice || !user}
-                  onClick={handleSaveBuild}
-                  title={
-                    !user
-                      ? 'Log in to save this build'
-                      : 'Save this build to My Garage'
-                  }
-                >
-                  Save Build to My Garage
-                </button>
-              </div>
-
-              {aiAdvice && (
-                <div className="ai-advice">
-                  <h3>PWBI AI Garage Advisor</h3>
-
-                  <div className="ai-advice-text">
-                    {(() => {
-                      const {
-                        summaryLines,
-                        upgradeCards,
-                        horsepowerLines,
-                        warningLines,
-                      } = parseAdvisorAdvice(aiAdvice)
-
-                      return (
-                        <>
-                          {summaryLines.length >
-                            0 && (
-                            <div className="advisor-summary-card">
-                              <span className="advice-label">
-                                Advisor Summary
-                              </span>
-
-                              {summaryLines.map(
-                                (
-                                  line,
-                                  index
-                                ) => (
-                                  <p
-                                    key={
-                                      index
-                                    }
-                                  >
-                                    {line}
-                                  </p>
-                                )
-                              )}
-                            </div>
-                          )}
-
-                          {upgradeCards.length >
-                            0 && (
-                            <div className="upgrade-section">
-                              <div className="upgrade-section-heading">
-                                Recommended
-                                Upgrades
-                              </div>
-
-                              <div className="upgrade-card-list">
-                                {upgradeCards.map(
-                                  (
-                                    upgrade,
-                                    index
-                                  ) => (
-                                    <div
-                                      className="upgrade-card"
-                                      key={
-                                        index
-                                      }
-                                    >
-                                      <div className="upgrade-card-number">
-                                        {index +
-                                          1}
-                                      </div>
-
-                                      <div className="upgrade-card-content">
-                                        <h4>
-                                          {upgrade.title.replace(
-                                            /^\d+\.\s*/,
-                                            ''
-                                          )}
-                                        </h4>
-
-                                        {upgrade.details.map(
-                                          (
-                                            detail,
-                                            detailIndex
-                                          ) => (
-                                            <p
-                                              key={
-                                                detailIndex
-                                              }
-                                            >
-                                              {detail.replace(
-                                                /^-\s*/,
-                                                ''
-                                              )}
-                                            </p>
-                                          )
-                                        )}
-
-                                        <div className="upgrade-photo-section">
-                                          {upgradePhotos[index] ? (
-                                            <div className="upgrade-photo-preview">
-                                              <img
-                                                src={
-                                                  upgradePhotos[
-                                                    index
-                                                  ]
-                                                }
-                                                alt={`${upgrade.title} reference`}
-                                                className="upgrade-photo-img"
-                                              />
-                                              <p className="concept-only-label">
-                                                {CONCEPT_ONLY_LABEL}
-                                              </p>
-                                              <button
-                                                type="button"
-                                                className="remove-photo-btn"
-                                                onClick={() =>
-                                                  removeUpgradePhoto(
-                                                    index
-                                                  )
-                                                }
-                                              >
-                                                Remove Photo
-                                              </button>
-                                            </div>
-                                          ) : (
-                                            <label className="upgrade-photo-upload">
-                                              <span className="upload-icon">
-                                                📸
-                                              </span>
-                                              <span className="upload-text">
-                                                Add photo for this upgrade
-                                              </span>
-                                              <input
-                                                type="file"
-                                                accept="image/*"
-                                                onChange={(e) =>
-                                                  handleUpgradePhotoChange(
-                                                    e,
-                                                    index
-                                                  )
-                                                }
-                                              />
-                                            </label>
-                                          )}
-                                        </div>
-                                      </div>
-                                    </div>
-                                  )
-                                )}
-                              </div>
-                            </div>
-                          )}
-
-                          {horsepowerLines.length >
-                            0 && (
-                            <div className="advisor-summary-card">
-                              <span className="advice-label">
-                                Horsepower Assessment
-                              </span>
-
-                              {horsepowerLines.map(
-                                (line, index) => (
-                                  <p key={index}>
-                                    {line.replace(
-                                      /^-\s*/,
-                                      ''
-                                    )}
-                                  </p>
-                                )
-                              )}
-                            </div>
-                          )}
-
-                          {warningLines.length >
-                            0 && (
-                            <div className="advice-warning">
-                              <span className="advice-label">
-                                Modification
-                                to Wait On
-                              </span>
-
-                              {warningLines.map(
-                                (
-                                  line,
-                                  index
-                                ) => (
-                                  <p
-                                    key={
-                                      index
-                                    }
-                                  >
-                                    {line.replace(
-                                      /^-\s*/,
-                                      ''
-                                    )}
-                                  </p>
-                                )
-                              )}
-                            </div>
-                          )}
-                        </>
-                      )
-                    })()}
-                  </div>
-                </div>
-              )}
-            </div>
+          {showBuild && workshopView === 'build' && (
+            <p className="form-intro" role="status">
+              Your build guide is ready on the Build Guide tab.
+            </p>
           )}
         </div>
+      </section>
 
+      {showBuild ? (
+        <div hidden={workshopView !== 'guide'}>
+          <BuildGuide
+            year={year}
+            make={make}
+            model={model}
+            trim={trim}
+            bodyStyle={bodyStyle}
+            engine={engine}
+            goal={goal}
+            budget={budget}
+            recommendations={recommendations}
+            aiAdvice={aiAdvice}
+            upgradePhotos={upgradePhotos}
+            onUpgradePhotoChange={handleUpgradePhotoChange}
+            onRemoveUpgradePhoto={removeUpgradePhoto}
+            onSave={handleSaveBuild}
+            canSave={Boolean(aiAdvice && user)}
+            saveTitle={
+              !user
+                ? 'Log in to save this build'
+                : 'Save this build to My Garage'
+            }
+            onOpenPart={(recommendation) =>
+              openPlanPart(
+                {
+                  year,
+                  make,
+                  model,
+                  trim,
+                  bodyStyle,
+                  engine,
+                },
+                recommendation
+              )
+            }
+          />
+        </div>
+      ) : null}
+
+      {workshopView === 'guide' && !showBuild ? (
+        <section className="guide-empty">
+          <h2>Build guide</h2>
+          <p>
+            Generate a plan from My Build. Each step sits beside a live eBay
+            listing for that part, with the product photo eBay returns.
+          </p>
+          <button type="button" onClick={() => setWorkshopView('build')}>
+            Go to My Build
+          </button>
+        </section>
+      ) : null}
+
+      <div hidden={workshopView !== 'parts'}>
         <FindParts
           year={year}
           make={make}
@@ -1313,7 +1126,8 @@ function App() {
           user={user}
           partRequest={partRequest}
         />
-      </section>
+      </div>
+    </WorkshopChrome>
     </main>
   )
 }

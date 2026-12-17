@@ -55,7 +55,7 @@ SEMA is a second fitment provider behind the same interface. It is disabled unle
 
 ## Frontend environment variables
 
-These are already used by the Vite app. No new frontend variable is required for production. `VITE_API_ORIGIN` is optional and only overrides the API host for a local frontend; when it is unset, the site calls `https://ai-garage-api.onrender.com`.
+These are already used by the Vite app. No new frontend variable is required for production. `VITE_API_ORIGIN` is optional and only overrides the API host for a local frontend, including garage advice and parts search. When it is unset, the site calls `https://ai-garage-api.onrender.com`.
 
 | Name | Purpose |
 | --- | --- |
