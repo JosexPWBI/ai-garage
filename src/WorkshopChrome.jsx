@@ -6,7 +6,14 @@ const VIEWS = [
   { id: 'parts', label: 'Saved Parts' },
 ]
 
-export default function WorkshopChrome({ view, onView, onOpenGarage, children }) {
+export default function WorkshopChrome({
+  view,
+  onView,
+  onOpenGarage,
+  garage3dOpen = false,
+  garage3dCurrent = false,
+  children,
+}) {
   return (
     <>
       <div className="night-bg" aria-hidden="true" />
@@ -37,8 +44,17 @@ export default function WorkshopChrome({ view, onView, onOpenGarage, children })
                 {item.label}
               </button>
             ))}
-            <button type="button" onClick={onOpenGarage}>
-              Garage 3D
+            <button
+              type="button"
+              className={`garage3d-link ${garage3dOpen ? 'is-preview' : 'is-construction'}${garage3dCurrent ? ' is-current' : ''}`}
+              disabled={!garage3dOpen}
+              aria-current={garage3dCurrent ? 'page' : undefined}
+              onClick={garage3dOpen ? onOpenGarage : undefined}
+            >
+              <span className="garage3d-link-label">Garage 3D</span>
+              <span className={`garage3d-tag ${garage3dOpen ? 'is-preview' : 'is-construction'}`}>
+                {garage3dOpen ? 'Private preview' : 'Under construction'}
+              </span>
             </button>
           </nav>
         </header>

@@ -173,6 +173,140 @@
   box-shadow: 0 0 14px rgba(184, 242, 139, 0.45);
 }
 
+.workshop-nav button.garage3d-link {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  line-height: 1.1;
+}
+
+.workshop-nav button.garage3d-link.is-construction,
+.workshop-nav button.garage3d-link.is-construction:hover,
+.workshop button.viewer-launch:disabled,
+.workshop button.viewer-launch:disabled:hover {
+  transform: none;
+  filter: none;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.workshop-nav button.garage3d-link.is-construction {
+  border-style: dashed;
+  color: #d7e8ee;
+  background: transparent;
+  opacity: 1;
+}
+
+.workshop-nav button.garage3d-link.is-current {
+  border-color: #b8f28b;
+  color: #f4fbfc;
+}
+
+.garage3d-tag {
+  font-family: "DM Mono", ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+
+.workshop-nav button .garage3d-tag.is-construction,
+.viewer-launch .garage3d-tag.is-construction {
+  color: #b8f28b;
+}
+
+.workshop-nav button .garage3d-tag.is-preview {
+  color: #00a7c8;
+}
+
+.workshop button.viewer-launch {
+  width: auto;
+  max-width: 100%;
+  margin: 14px auto;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.workshop button.viewer-launch:disabled {
+  background: rgba(0, 56, 74, 0.78);
+  color: #d5e4e8;
+  border: 1px dashed #00a7c8;
+}
+
+.viewer-launch .garage3d-tag.is-preview {
+  color: #00384a;
+  background: #b8f28b;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.garage3d-hold {
+  max-width: 760px;
+  margin: 12px auto 36px;
+  padding: 36px 28px 32px;
+  text-align: left;
+  border: 2px solid #00a7c8;
+  background: rgba(6, 10, 13, 0.78);
+  box-shadow: 6px 6px 0 #00384a, 0 0 22px rgba(0, 167, 200, 0.22);
+  backdrop-filter: blur(10px);
+}
+
+.garage3d-hold .guide-kicker {
+  color: #00a7c8;
+}
+
+.garage3d-hold .brand-p {
+  color: #b8f28b;
+}
+
+.garage3d-hold h1 {
+  margin: 8px 0 14px;
+  color: #ffffff;
+  font-family: "Allerta Stencil", Impact, sans-serif;
+  font-size: clamp(32px, 5vw, 52px);
+  font-weight: 400;
+  letter-spacing: 1px;
+  line-height: 1.05;
+}
+
+.garage3d-hold-copy {
+  max-width: 62ch;
+  color: #e7f3f6;
+  font-family: Barlow, "Segoe UI", sans-serif;
+  font-size: 18px;
+  line-height: 1.5;
+}
+
+.workshop button.garage3d-back {
+  width: auto;
+  margin-top: 22px;
+  padding: 12px 18px;
+  background: #00384a;
+  color: #ffffff;
+  border: 1px solid #00a7c8;
+  box-shadow: 4px 4px 0 #00a7c8;
+}
+
+.garage3d-owner-banner {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  margin: 0;
+  padding: 8px 16px;
+  background: #00384a;
+  color: #b8f28b;
+  border-bottom: 2px solid #00a7c8;
+  font-family: "DM Mono", ui-monospace, monospace;
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
 .workshop .hero {
   max-width: 980px;
   text-align: center;

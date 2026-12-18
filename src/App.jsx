@@ -29,15 +29,38 @@ import {
 } from './planOrder'
 import { planPartFocus } from './vendorPart'
 import { apiUrl } from './apiOrigin'
+import Garage3dConstruction from './Garage3dConstruction'
+import {
+  GARAGE_3D_STORAGE_KEY,
+  garage3dClosedTarget,
+  garage3dOpenTarget,
+  garage3dRequestedFromLocation,
+  garage3dSavedOpen,
+  isGarage3dOwner,
+  parseGarage3dOwnerEmails,
+} from './garage3dAccess'
 
 // Capture only recovery state before the auth client consumes the URL fragment.
 const recoveryParams = new URLSearchParams(window.location.hash.slice(1))
 const recoveryRequested = recoveryParams.get('type') === 'recovery'
 const recoveryLinkError = recoveryParams.has('error')
 const VehicleViewer = lazy(() => import('./VehicleViewer'))
+const GARAGE_3D_OWNER_EMAILS = parseGarage3dOwnerEmails(
+  import.meta.env.GARAGE_3D_OWNER_EMAILS || import.meta.env.VITE_GARAGE_3D_OWNER_EMAILS
+)
+
+function garage3dEntryRequested() {
+  if (typeof window === 'undefined') return false
+  return (
+    garage3dRequestedFromLocation(window.location) ||
+    garage3dSavedOpen(window.sessionStorage)
+  )
+}
 
 function App() {
-  const [showViewer, setShowViewer] = useState(false)
+  const [showViewer, setShowViewer] = useState(garage3dEntryRequested)
+  const [sessionChecked, setSessionChecked] = useState(false)
+  const [apiOwnerId, setApiOwnerId] = useState('')
   const [year, setYear] = useState('')
   const [make, setMake] = useState('')
   const [model, setModel] = useState('')
@@ -76,6 +99,7 @@ function App() {
   useEffect(() => {
     supabase.auth.getSession().then(({ data, error: sessionError }) => {
       setUser(data.session?.user ?? null)
+      setSessionChecked(true)
       if (recoveryRequested) {
         setRecoveryReady(Boolean(data.session) && !sessionError)
         if (!data.session || sessionError) {
@@ -83,6 +107,8 @@ function App() {
           setRecoveryMessage('This recovery link is invalid or expired. Request a new link below.')
         }
       }
+    }).catch(() => {
+      setSessionChecked(true)
     })
     if (recoveryLinkError) {
       window.history.replaceState(null, '', window.location.pathname + window.location.search)
@@ -92,6 +118,7 @@ function App() {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
       setUser(session?.user ?? null)
+      setSessionChecked(true)
       if (_event === 'PASSWORD_RECOVERY') {
         setRecovering(true)
         setRecoveryReady(Boolean(session))
@@ -106,10 +133,56 @@ function App() {
       }
     })
 
+    function syncGarage3dEntry() {
+      if (garage3dEntryRequested()) setShowViewer(true)
+    }
+
+    window.addEventListener('hashchange', syncGarage3dEntry)
+    window.addEventListener('popstate', syncGarage3dEntry)
+
     return () => {
       subscription.unsubscribe()
+      window.removeEventListener('hashchange', syncGarage3dEntry)
+      window.removeEventListener('popstate', syncGarage3dEntry)
     }
   }, [])
+
+  const garage3dAccountKey = user?.id || user?.email || ''
+  const localGarage3dOwner = isGarage3dOwner(user, GARAGE_3D_OWNER_EMAILS)
+  const garage3dOwner =
+    Boolean(garage3dAccountKey) &&
+    (localGarage3dOwner || apiOwnerId === garage3dAccountKey)
+
+  useEffect(() => {
+    if (!garage3dAccountKey || localGarage3dOwner) return undefined
+
+    let cancelled = false
+
+    async function confirmGarage3dOwner() {
+      try {
+        const { data, error: sessionError } = await supabase.auth.getSession()
+        if (sessionError || cancelled) return
+        const token = data.session?.access_token || ''
+        if (!token || cancelled) return
+
+        const response = await fetch(apiUrl('/api/garage-3d-access'), {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        if (!response.ok || cancelled) return
+
+        const body = await response.json()
+        if (!cancelled) setApiOwnerId(body?.allowed === true ? garage3dAccountKey : '')
+      } catch {
+        // Keep the build-time allowlist when the access check cannot be reached.
+      }
+    }
+
+    confirmGarage3dOwner()
+
+    return () => {
+      cancelled = true
+    }
+  }, [garage3dAccountKey, localGarage3dOwner])
 
   async function handlePasswordRecovery() {
     if (recoveryBusy) return
@@ -685,6 +758,33 @@ function App() {
   const recommendations = getRecommendations()
   const buildBudget = Number(budget) || 0
 
+  function openGarage3d() {
+    if (!garage3dOwner) return
+    setShowViewer(true)
+    try {
+      sessionStorage.setItem(GARAGE_3D_STORAGE_KEY, '1')
+    } catch {
+      // Private browsing can block storage. The hash still reopens the bay.
+    }
+    window.history.replaceState(null, '', garage3dOpenTarget(window.location.href))
+  }
+
+  function closeGarage3d() {
+    setShowViewer(false)
+    try {
+      sessionStorage.removeItem(GARAGE_3D_STORAGE_KEY)
+    } catch {
+      // Ignore storage failures and still leave the viewer.
+    }
+    const next = garage3dClosedTarget(window.location.href)
+    if (next != null) window.history.replaceState(null, '', next)
+  }
+
+  function selectWorkshopView(next) {
+    closeGarage3d()
+    setWorkshopView(next)
+  }
+
   function openPlanPart(build, recommendation) {
     const focus = planPartFocus(build, recommendation)
     if (!focus) return
@@ -695,18 +795,6 @@ function App() {
     })
     setShowMyGarage(false)
     setWorkshopView('parts')
-  }
-
-  if (showViewer) {
-    return <Suspense fallback={<p role="status">Opening 3D Garage…</p>}><VehicleViewer onBack={() => setShowViewer(false)} /></Suspense>
-  }
-
-  if (showMemberProfile) {
-    return (
-      <MemberProfile
-        onBack={() => setShowMemberProfile(false)}
-      />
-    )
   }
 
   if (recovering) {
@@ -733,6 +821,25 @@ function App() {
     )
   }
 
+  if (showViewer && sessionChecked && garage3dOwner) {
+    return (
+      <>
+        <p className="garage3d-owner-banner" role="note">Private preview · Owner only</p>
+        <Suspense fallback={<p role="status">Opening 3D Garage…</p>}>
+          <VehicleViewer onBack={closeGarage3d} />
+        </Suspense>
+      </>
+    )
+  }
+
+  if (showMemberProfile) {
+    return (
+      <MemberProfile
+        onBack={() => setShowMemberProfile(false)}
+      />
+    )
+  }
+
   if (showMyGarage) {
     return (
       <MyGarage
@@ -754,10 +861,19 @@ function App() {
   return (
     <main className="garage workshop">
       <WorkshopChrome
-        view={workshopView}
-        onView={setWorkshopView}
-        onOpenGarage={() => setShowViewer(true)}
+        view={showViewer ? '' : workshopView}
+        onView={selectWorkshopView}
+        onOpenGarage={openGarage3d}
+        garage3dOpen={sessionChecked && garage3dOwner}
+        garage3dCurrent={showViewer}
       >
+      {showViewer ? (
+        <Garage3dConstruction
+          checking={!sessionChecked}
+          onBack={closeGarage3d}
+        />
+      ) : null}
+      <div hidden={showViewer}>
       <section className="hero" hidden={workshopView !== 'build'}>
         <p className="eyebrow">
           <BrandPhrase>PWBI INNOVATION LAB</BrandPhrase>
@@ -780,7 +896,17 @@ function App() {
         </p>
 
         {recoveryMessage && <p role="status">{recoveryMessage}</p>}
-        <button type="button" className="viewer-launch" onClick={() => setShowViewer(true)}>Explore 3D Garage</button>
+        <button
+          type="button"
+          className="viewer-launch"
+          disabled={!sessionChecked || !garage3dOwner}
+          onClick={openGarage3d}
+        >
+          <span>Explore 3D Garage</span>
+          <span className={`garage3d-tag ${sessionChecked && garage3dOwner ? 'is-preview' : 'is-construction'}`}>
+            {sessionChecked && garage3dOwner ? 'Owner only' : 'Under construction'}
+          </span>
+        </button>
 
         <div className="auth-panel">
           {user ? (
@@ -1126,6 +1252,7 @@ function App() {
           user={user}
           partRequest={partRequest}
         />
+      </div>
       </div>
     </WorkshopChrome>
     </main>
