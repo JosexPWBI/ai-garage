@@ -14,6 +14,10 @@ import {
 } from './src/guestAdviceLimit.js'
 import { PartsSearchError, searchEbayParts } from './src/ebayParts.js'
 import { fitmentVehicleOptions } from './src/fitment/options.js'
+import {
+  isGarage3dOwner,
+  parseGarage3dOwnerEmails,
+} from './src/garage3dAccess.js'
 
 dotenv.config({ quiet: true })
 
@@ -148,6 +152,39 @@ export async function verifySupabaseAccessToken(token) {
   }
 
   return userIdFromClaims(data.claims, supabaseUrl)
+}
+
+// Claims that passed the same issuer and authenticated-user checks as advice.
+// user_metadata is omitted so a self-edited role cannot open the 3D Garage.
+export function garage3dAccountFromClaims(claims, supabaseUrl) {
+  if (!userIdFromClaims(claims, supabaseUrl)) {
+    return null
+  }
+
+  const appMetadata =
+    claims.app_metadata && typeof claims.app_metadata === 'object'
+      ? { role: claims.app_metadata.role }
+      : {}
+
+  return {
+    email: typeof claims.email === 'string' ? claims.email : '',
+    app_metadata: appMetadata,
+  }
+}
+
+export async function readSupabaseGarage3dAccount(token) {
+  if (typeof token !== 'string' || token.length < 20 || token.length > 8192) {
+    return null
+  }
+
+  const { client, supabaseUrl } = getAuthClient()
+  const { data, error } = await client.auth.getClaims(token)
+
+  if (error || !data?.claims) {
+    return null
+  }
+
+  return garage3dAccountFromClaims(data.claims, supabaseUrl)
 }
 
 function getOpenAI() {
@@ -393,6 +430,8 @@ export function createApp({
   fitmentOptions = fitmentVehicleOptions,
   fitmentOptionsLimit = createFitmentOptionsLimiter(),
   trustProxy = process.env.RENDER === 'true',
+  garage3dOwnerEmails = parseGarage3dOwnerEmails(process.env.GARAGE_3D_OWNER_EMAILS),
+  readGarage3dAccount = readSupabaseGarage3dAccount,
 } = {}) {
   const app = express()
   const allowedOrigins = new Set(
@@ -420,6 +459,33 @@ export function createApp({
 
   app.get('/api/health', (req, res) => {
     res.json({ status: 'ok' })
+  })
+
+  app.get('/api/garage-3d-access', async (req, res) => {
+    try {
+      const token = bearerToken(req.get('authorization'))
+
+      if (!token) {
+        return res.status(401).json({ allowed: false })
+      }
+
+      const account = await readGarage3dAccount(token)
+
+      if (!account) {
+        return res.status(401).json({ allowed: false })
+      }
+
+      return res.json({
+        allowed: isGarage3dOwner(account, garage3dOwnerEmails),
+      })
+    } catch (error) {
+      if (error instanceof AuthNotConfiguredError) {
+        return res.status(503).json({ allowed: false })
+      }
+
+      console.error('3D Garage access check failed.')
+      return res.status(401).json({ allowed: false })
+    }
   })
 
   app.get('/api/fitment-options', async (req, res) => {

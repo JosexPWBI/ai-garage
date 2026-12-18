@@ -61,6 +61,15 @@ These are already used by the Vite app. No new frontend variable is required for
 | --- | --- |
 | `VITE_SUPABASE_URL` | Supabase project URL. |
 | `VITE_SUPABASE_ANON_KEY` | Supabase anon key. |
+| `GARAGE_3D_OWNER_EMAILS` | Optional comma-separated emails allowed to open the 3D Garage. Empty uses the two default owner emails. Vite exposes `GARAGE_3D_*` to the static build. |
+
+## 3D Garage access
+
+The 3D viewer stays behind an Under Construction notice unless the signed-in account is an owner. An owner is an allowlisted email, compared case-insensitively, or a user whose Supabase `app_metadata.role` is exactly `owner`. `user_metadata` is ignored because the account holder can edit it.
+
+When `GARAGE_3D_OWNER_EMAILS` is unset or empty, the allowlist is `jose@projectwebuiltit.com` and `projectwebuiltit@gmail.com`. Set the same variable on the API for `GET /api/garage-3d-access`. That route returns `{ allowed: true }` or `{ allowed: false }` and does not return the allowlist. A signed-in visitor who is not on the static-build allowlist is checked against the API list, so an email added only on the API can still open the viewer. A denial from the API does not remove someone the static build already treats as an owner.
+
+The GLB files in `public/models` are static site assets. The API does not serve them, and there is no model download route to lock. Visitors who are not owners never mount the viewer, so the app does not request those files. A direct request to the static file URL can still download a model.
 
 Saved builds are written to `Builds.upgrade_photo_paths` (a text array) and `Builds.ai_advice`. Upgrade photos stay in recommendation order.
 

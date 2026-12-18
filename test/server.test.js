@@ -7,9 +7,11 @@ import {
   AuthNotConfiguredError,
   createApp,
   createRateLimiter,
+  garage3dAccountFromClaims,
   parseCorsOrigins,
   userIdFromClaims,
 } from '../server.js'
+import { parseGarage3dOwnerEmails } from '../src/garage3dAccess.js'
 import { createGuestLimiter } from '../src/guestAdviceLimit.js'
 
 const USER_ID = '11111111-1111-4111-8111-111111111111'
@@ -371,5 +373,106 @@ test('incomplete builds are rejected before the model or the rate limit', async 
     assert.equal((await send({ year: '2004' })).status, 400)
     assert.equal((await send(validBody)).status, 200)
     assert.equal(calls.length, 1)
+  })
+})
+
+test('3d garage claims keep app_metadata role and drop user_metadata', () => {
+  const supabaseUrl = 'https://example.supabase.co/'
+  const claims = {
+    iss: 'https://example.supabase.co/auth/v1',
+    role: 'authenticated',
+    sub: USER_ID,
+    email: 'Jose@ProjectWeBuiltIt.com',
+    app_metadata: { role: 'owner', provider: 'email' },
+    user_metadata: { role: 'owner' },
+  }
+
+  assert.deepEqual(garage3dAccountFromClaims(claims, supabaseUrl), {
+    email: 'Jose@ProjectWeBuiltIt.com',
+    app_metadata: { role: 'owner' },
+  })
+  assert.equal(garage3dAccountFromClaims({ ...claims, role: 'anon' }, supabaseUrl), null)
+  assert.equal(
+    garage3dAccountFromClaims(
+      { ...claims, iss: 'https://other.supabase.co/auth/v1' },
+      supabaseUrl
+    ),
+    null
+  )
+})
+
+test('3d garage access allows owner accounts and blocks guests', async () => {
+  const app = createApp({
+    garage3dOwnerEmails: parseGarage3dOwnerEmails(''),
+    readGarage3dAccount: async (token) => {
+      const accounts = {
+        jose: {
+          email: 'JOSE@projectwebuiltit.com',
+          app_metadata: {},
+          user_metadata: { role: 'visitor' },
+        },
+        gmail: {
+          email: 'projectwebuiltit@gmail.com',
+          user_metadata: { role: 'owner' },
+        },
+        role: {
+          email: 'mechanic@example.com',
+          app_metadata: { role: 'owner' },
+          user_metadata: { role: 'visitor' },
+        },
+        spoof: {
+          email: 'visitor@example.com',
+          user_metadata: { role: 'owner' },
+          app_metadata: { role: 'member' },
+        },
+        visitor: { email: 'visitor@example.com', app_metadata: {} },
+      }
+      return accounts[token] ?? null
+    },
+  })
+
+  await withServer(app, async (baseUrl) => {
+    const guest = await fetch(`${baseUrl}/api/garage-3d-access`)
+    assert.equal(guest.status, 401)
+    assert.equal((await guest.json()).allowed, false)
+
+    async function allowed(token) {
+      const response = await fetch(`${baseUrl}/api/garage-3d-access`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      return { status: response.status, ...(await response.json()) }
+    }
+
+    assert.deepEqual(await allowed('jose'), { status: 200, allowed: true })
+    assert.deepEqual(await allowed('gmail'), { status: 200, allowed: true })
+    assert.deepEqual(await allowed('role'), { status: 200, allowed: true })
+    assert.deepEqual(await allowed('spoof'), { status: 200, allowed: false })
+    assert.deepEqual(await allowed('visitor'), { status: 200, allowed: false })
+    assert.deepEqual(await allowed('missing'), { status: 401, allowed: false })
+  })
+})
+
+test('3d garage access follows GARAGE_3D_OWNER_EMAILS when it is set', async () => {
+  const app = createApp({
+    garage3dOwnerEmails: parseGarage3dOwnerEmails('shop@example.com'),
+    readGarage3dAccount: async (token) => ({
+      email: token,
+      app_metadata: {},
+      user_metadata: { role: 'owner' },
+    }),
+  })
+
+  await withServer(app, async (baseUrl) => {
+    async function allowed(email) {
+      const response = await fetch(`${baseUrl}/api/garage-3d-access`, {
+        headers: { Authorization: `Bearer ${email}` },
+      })
+      assert.equal(response.status, 200)
+      return (await response.json()).allowed
+    }
+
+    assert.equal(await allowed('shop@example.com'), true)
+    assert.equal(await allowed('jose@projectwebuiltit.com'), false)
+    assert.equal(await allowed('visitor@example.com'), false)
   })
 })
